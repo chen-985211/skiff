@@ -1,4 +1,4 @@
-.PHONY: run dev test test-integration test-race format-check check-i18n check-diagnostics check-ui check package
+.PHONY: run dev test test-browser test-integration test-race format-check check-i18n check-diagnostics check-ui check package
 
 run:
 	go run ./cmd/skiff
@@ -8,6 +8,9 @@ dev:
 
 test:
 	go test ./tests/unit/... ./tests/contract/...
+
+test-browser:
+	go test -count=1 -tags 'integration browser' ./tests/integration/transfer -run '^TestBrowserExtensionAcceptance$$' -v
 
 test-integration:
 	go test -tags integration ./tests/integration/... -v
@@ -30,6 +33,7 @@ check-ui:
 	go test ./tests/unit/transfer
 
 check: format-check
+	node --test tests/unit/browser/*.test.mjs
 	go vet -tags integration ./...
 	go test -run '^TestRender' -tags integration ./...
 	go test -race -skip '^TestRender' -tags integration ./...

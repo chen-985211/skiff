@@ -1,0 +1,95 @@
+{
+  "appName": {
+    "message": "Download with Skiff"
+  },
+  "description": {
+    "message": "Send selected download links to the Skiff desktop app."
+  },
+  "sendLink": {
+    "message": "Download with Skiff"
+  },
+  "sendSelection": {
+    "message": "Send selected links to Skiff"
+  },
+  "pairHelp": {
+    "message": "In Skiff, choose File → Browser extension → Copy pairing code, then paste it here."
+  },
+  "pairCode": {
+    "message": "Pairing code"
+  },
+  "connect": {
+    "message": "Connect"
+  },
+  "connected": {
+    "message": "Paired"
+  },
+  "unpaired": {
+    "message": "Connect to Skiff"
+  },
+  "links": {
+    "message": "Download links"
+  },
+  "linksHint": {
+    "message": "Paste one HTTP or HTTPS link per line"
+  },
+  "headers": {
+    "message": "Request headers"
+  },
+  "headerHelp": {
+    "message": "For a signed-in download, paste the site's request headers, one per line. Headers apply to one origin and are cleared when this page closes."
+  },
+  "send": {
+    "message": "Send to Skiff"
+  },
+  "receipts": {
+    "message": "Submission results"
+  },
+  "retry": {
+    "message": "Retry failed links"
+  },
+  "added": {
+    "message": "Added"
+  },
+  "duplicate": {
+    "message": "Duplicate"
+  },
+  "failed": {
+    "message": "Failed"
+  },
+  "pending": {
+    "message": "Awaiting receipt"
+  },
+  "pairingError": {
+    "message": "Check the pairing code or copy a new one from Skiff."
+  },
+  "offline": {
+    "message": "Could not reach Skiff. Open the app and retry."
+  },
+  "unconfirmed": {
+    "message": "No confirmed receipt. Retry this link."
+  },
+  "badURL": {
+    "message": "Enter a valid HTTP or HTTPS link."
+  },
+  "badHeaders": {
+    "message": "Check the header format and origin. Each set of headers applies to one origin."
+  },
+  "restoreHeaders": {
+    "message": "Re-enter the site's request headers before retrying."
+  },
+  "badDirectory": {
+    "message": "Check the download folder in Skiff, then retry."
+  },
+  "diskFull": {
+    "message": "Free up disk space, then retry."
+  },
+  "engineError": {
+    "message": "Wait for the Skiff engine to be ready, then retry."
+  },
+  "editURL": {
+    "message": "Edit failed URL"
+  },
+  "desktopError": {
+    "message": "Skiff could not queue the link"
+  }
+}

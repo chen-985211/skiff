@@ -34,6 +34,14 @@ https://github.com/user-attachments/assets/52e5421b-7dac-4763-a994-52b8a602be83
 - **Speed and network.** Set a shared limit under **Settings → Global speed limit** or a per-task limit in the task details. Both offer presets and custom limits that take effect during downloads. **Proxy and DNS** covers system proxy settings, direct connections, authenticated HTTP proxies, bypass lists, and DNS modes.
 - **Advanced options.** Set mirror URLs, request headers, or a proxy for a task. If the primary URL fails, Skiff tries mirrors in order and reuses progress once it confirms the content matches. **Settings → Performance and Disk** controls the disk cache, minimum segment size, and file allocation.
 
+### Send downloads from your browser
+
+1. Open Chrome's extensions page, enable Developer mode, choose **Load unpacked**, and select the repository's [extensions/chromium](extensions/chromium) directory.
+2. In Skiff, choose **File → Browser extension → Copy pairing code**. Open the Skiff toolbar action, paste the code and connect.
+3. Right-click a link or a selection containing links to send it to Skiff. You can also paste one URL per line in the toolbar form. Each link gets an added, duplicate or failed receipt. **Retry failed links** resends just those entries. Ordinary clicks download through the browser.
+
+For signed-in downloads, you can supply headers for a single origin. Files use Skiff's default download folder. Disconnect under **File → Browser extension**.
+
 ### BitTorrent and magnet links
 
 - **Choose files to download.** Under **New Download → BT**, open a local `.torrent` file or paste a magnet link and choose **Fetch Files**. Select files in the tree and choose **Start**. For a magnet link, you can schedule all files to download after 30, 60, or 120 seconds. Changing the selection cancels the countdown.

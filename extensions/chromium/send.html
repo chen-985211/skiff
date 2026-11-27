@@ -1,0 +1,61 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Skiff</title>
+    <link rel="icon" href="icon.png" />
+    <link rel="stylesheet" href="send.css" />
+  </head>
+  <body>
+    <main>
+      <header>
+        <img src="icon.png" alt="" width="40" height="40" />
+        <h1 data-msg="appName"></h1>
+      </header>
+      <details id="pairPanel">
+        <summary id="connection"></summary>
+        <p data-msg="pairHelp"></p>
+        <form id="pairForm">
+          <input
+            id="pairCode"
+            type="password"
+            autocomplete="off"
+            spellcheck="false"
+            data-label="pairCode"
+          /><button id="connect" data-msg="connect"></button>
+        </form>
+        <p id="pairError" role="alert"></p>
+      </details>
+      <form id="compose">
+        <label for="links" data-msg="links"></label>
+        <textarea
+          id="links"
+          rows="4"
+          spellcheck="false"
+          data-placeholder="linksHint"
+        ></textarea>
+        <details id="headerPanel">
+          <summary data-msg="headers"></summary>
+          <p data-msg="headerHelp"></p>
+          <textarea
+            id="headers"
+            rows="2"
+            spellcheck="false"
+            autocomplete="off"
+            data-label="headers"
+          ></textarea>
+        </details>
+        <p id="formError" role="alert"></p>
+        <button id="send" class="primary" data-msg="send"></button>
+      </form>
+      <section id="results" hidden>
+        <h2 data-msg="receipts"></h2>
+        <p id="summary" role="status" aria-live="polite"></p>
+        <ol id="rows"></ol>
+        <button id="retry" data-msg="retry" hidden></button>
+      </section>
+    </main>
+    <script type="module" src="send.js"></script>
+  </body>
+</html>

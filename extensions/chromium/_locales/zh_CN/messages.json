@@ -1,0 +1,95 @@
+{
+  "appName": {
+    "message": "用 Skiff 下载"
+  },
+  "description": {
+    "message": "将选中的下载链接发送到桌面端 Skiff。"
+  },
+  "sendLink": {
+    "message": "用 Skiff 下载"
+  },
+  "sendSelection": {
+    "message": "用 Skiff 下载选中的链接"
+  },
+  "pairHelp": {
+    "message": "在桌面端选择「文件 → 浏览器扩展 → 复制配对码」，然后粘贴到这里。"
+  },
+  "pairCode": {
+    "message": "配对码"
+  },
+  "connect": {
+    "message": "连接"
+  },
+  "connected": {
+    "message": "已配对"
+  },
+  "unpaired": {
+    "message": "连接桌面端 Skiff"
+  },
+  "links": {
+    "message": "下载链接"
+  },
+  "linksHint": {
+    "message": "每行粘贴一个 HTTP 或 HTTPS 链接"
+  },
+  "headers": {
+    "message": "附加请求头"
+  },
+  "headerHelp": {
+    "message": "需要登录的下载可粘贴该站点的请求头，每行一个。仅发送到这一批链接的同一来源，关闭页面后清除。"
+  },
+  "send": {
+    "message": "发送给 Skiff"
+  },
+  "receipts": {
+    "message": "发送结果"
+  },
+  "retry": {
+    "message": "只重试失败项"
+  },
+  "added": {
+    "message": "新增"
+  },
+  "duplicate": {
+    "message": "重复"
+  },
+  "failed": {
+    "message": "失败"
+  },
+  "pending": {
+    "message": "等待回执"
+  },
+  "pairingError": {
+    "message": "请检查配对码，或从桌面端重新复制。"
+  },
+  "offline": {
+    "message": "无法连接桌面端。请打开 Skiff 后重试。"
+  },
+  "unconfirmed": {
+    "message": "尚未收到有效回执，请重试。"
+  },
+  "badURL": {
+    "message": "请输入有效的 HTTP 或 HTTPS 链接。"
+  },
+  "badHeaders": {
+    "message": "请检查请求头的格式和来源。每批请求头只能用于一个来源。"
+  },
+  "restoreHeaders": {
+    "message": "请重新填写该站点的请求头后重试。"
+  },
+  "badDirectory": {
+    "message": "保存目录不可用，请在 Skiff 中检查目录后重试。"
+  },
+  "diskFull": {
+    "message": "磁盘空间不足，清理后重试。"
+  },
+  "engineError": {
+    "message": "请确认 Skiff 下载引擎已就绪后重试。"
+  },
+  "editURL": {
+    "message": "修改失败链接"
+  },
+  "desktopError": {
+    "message": "桌面端未能入队"
+  }
+}

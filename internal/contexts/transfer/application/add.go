@@ -36,6 +36,7 @@ func (s *Service) AddBatchWithConnections(ctx context.Context, text, directory s
 }
 
 type AddOptions struct {
+	browserID       string
 	Network         NetworkSettings `json:",omitzero"`
 	Mirrors         string
 	Headers         string
@@ -116,6 +117,11 @@ func (s *Service) addWithNames(ctx context.Context, text, directory string, opts
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if opts.browserID != "" {
+		if result, found, err := s.browserReplay(ctx, opts.browserID, batch.Sources[0], directory); found {
+			return result, err
+		}
+	}
 	pending := make(map[string]bool)
 	for _, task := range s.tasks {
 		r := task.Record()
@@ -132,6 +138,7 @@ func (s *Service) addWithNames(ctx context.Context, text, directory string, opts
 			continue
 		}
 		task = domain.NewTask(s.nextID(), source, directory)
+		task.SetBrowserRequestID(opts.browserID)
 		task.SetMirrors(mirrors, sources[i].Digest)
 		task.SetNetwork(network)
 		task.SetDisk(disk)
@@ -189,6 +196,7 @@ func (s *Service) addWithNames(ctx context.Context, text, directory string, opts
 		task := &s.tasks[i]
 		if err := s.enqueue(ctx, transferSpec(task.Record(), false)); err != nil {
 			task.MarkFailure(CodeOf(err), err.Error())
+			task.SetBrowserEnqueueFailed(opts.browserID != "")
 			failures = append(failures, err)
 		}
 	}

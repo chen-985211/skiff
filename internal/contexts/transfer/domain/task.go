@@ -24,6 +24,10 @@ const ResumeUnsupported = "resume_unsupported"
 const SourceUnverified = "source_unverified" // Legacy resume refusal.
 const FTPLoginRequired = "ftp_login_required"
 
+func (t *Task) RememberBrowserDuplicate(id string)  { t.record.BrowserDuplicateIDs += id + "\n" }
+func (t *Task) SetBrowserRequestID(id string)       { t.record.BrowserRequestID = id }
+func (t *Task) SetBrowserEnqueueFailed(failed bool) { t.record.BrowserEnqueueFailed = failed }
+
 func (t *Task) SetDownloadLimit(rate int64) { t.record.DownloadLimit = rate }
 func (t *Task) SetFTPLogin(user, password string) {
 	t.record.FTPUser = user
@@ -67,6 +71,9 @@ type SeedPolicy struct {
 }
 
 type Record struct {
+	BrowserDuplicateIDs           string          `json:",omitempty"`
+	BrowserRequestID              string          `json:",omitempty"`
+	BrowserEnqueueFailed          bool            `json:",omitempty"`
 	Seed                          SeedPolicy      `json:",omitzero"`
 	PeerLimit                     int             `json:",omitempty"`
 	TorrentHash, SelectedFiles    string          `json:",omitempty"`

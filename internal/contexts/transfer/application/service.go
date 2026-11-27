@@ -357,6 +357,7 @@ func (s *Service) execute(ctx context.Context, index int, command Command) error
 			_ = s.persist(ctx)
 			return err
 		}
+		task.SetBrowserEnqueueFailed(false)
 		task.Mark(domain.Waiting, "")
 	} else {
 		if err := s.engine.Execute(ctx, id, command); err != nil {
@@ -476,13 +477,18 @@ func (s *Service) refresh(ctx context.Context) ([]domain.Record, error) {
 	}
 	return rejected, nil
 }
+
+// Caller holds s.mu.
+func (s *Service) downloadDirectory() string {
+	if s.preferences.DefaultDirectory != "" {
+		return s.preferences.DefaultDirectory
+	}
+	return s.directory
+}
 func (s *Service) Snapshot() Snapshot {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	directory := s.preferences.DefaultDirectory
-	if directory == "" {
-		directory = s.directory
-	}
+	directory := s.downloadDirectory()
 	snap := Snapshot{BTSubscriptions: s.btSources(), Directory: directory, Preferences: s.preferences}
 	for _, task := range s.tasks {
 		r := task.Record()

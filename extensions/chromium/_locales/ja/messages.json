@@ -1,0 +1,95 @@
+{
+  "appName": {
+    "message": "Skiff でダウンロード"
+  },
+  "description": {
+    "message": "選択したリンクをデスクトップの Skiff に送信します。"
+  },
+  "sendLink": {
+    "message": "Skiff でダウンロード"
+  },
+  "sendSelection": {
+    "message": "選択したリンクを Skiff に送る"
+  },
+  "pairHelp": {
+    "message": "Skiff の「ファイル → ブラウザー拡張機能 → ペアリングコードをコピー」で取得したコードを貼り付けてください。"
+  },
+  "pairCode": {
+    "message": "ペアリングコード"
+  },
+  "connect": {
+    "message": "接続"
+  },
+  "connected": {
+    "message": "ペアリング済み"
+  },
+  "unpaired": {
+    "message": "Skiff に接続"
+  },
+  "links": {
+    "message": "ダウンロードリンク"
+  },
+  "linksHint": {
+    "message": "HTTP または HTTPS のリンクを1行ずつ入力"
+  },
+  "headers": {
+    "message": "追加のリクエストヘッダー"
+  },
+  "headerHelp": {
+    "message": "ログインが必要な場合は、そのサイトのヘッダーを1行ずつ入力してください。同一オリジンにのみ送信され、ページを閉じると消去されます。"
+  },
+  "send": {
+    "message": "Skiff に送る"
+  },
+  "receipts": {
+    "message": "送信結果"
+  },
+  "retry": {
+    "message": "失敗分のみ再送"
+  },
+  "added": {
+    "message": "追加"
+  },
+  "duplicate": {
+    "message": "重複"
+  },
+  "failed": {
+    "message": "失敗"
+  },
+  "pending": {
+    "message": "確認待ち"
+  },
+  "pairingError": {
+    "message": "コードを確認するか、Skiff から再度コピーしてください。"
+  },
+  "offline": {
+    "message": "Skiff に接続できません。アプリを開いて再送してください。"
+  },
+  "unconfirmed": {
+    "message": "有効な受領確認がありません。再送してください。"
+  },
+  "badURL": {
+    "message": "有効な HTTP または HTTPS のリンクを入力してください。"
+  },
+  "badHeaders": {
+    "message": "ヘッダーの形式と送信先を確認してください。同一オリジンにのみ使用できます。"
+  },
+  "restoreHeaders": {
+    "message": "このサイトのヘッダーを再入力して再送してください。"
+  },
+  "badDirectory": {
+    "message": "Skiff で保存先を確認してから再送してください。"
+  },
+  "diskFull": {
+    "message": "空き容量を確保してから再送してください。"
+  },
+  "engineError": {
+    "message": "Skiff のダウンロードエンジンを確認して再送してください。"
+  },
+  "editURL": {
+    "message": "失敗したリンクを編集"
+  },
+  "desktopError": {
+    "message": "Skiff で追加できませんでした"
+  }
+}

@@ -16,6 +16,7 @@ import (
 	"reflect"
 	"skiff/internal/contexts/transfer/application"
 	"skiff/internal/contexts/transfer/infrastructure/aria2"
+	"skiff/internal/contexts/transfer/infrastructure/browserbridge"
 	"skiff/internal/contexts/transfer/infrastructure/persistence"
 	"skiff/internal/contexts/transfer/presentation"
 	"skiff/internal/contexts/transfer/presentation/i18n"
@@ -40,6 +41,20 @@ func Run(logger *diagnostics.Logger) error {
 	initialized := make(chan struct{})
 	pollCtx, cancelPoll := context.WithCancel(context.Background())
 	defer cancelPoll()
+	bridge := browserbridge.New(dataDir, func(ctx context.Context, link application.BrowserLink) application.BrowserReceipt {
+		select {
+		case <-initialized:
+			if service != nil {
+				return service.AddBrowserLink(ctx, link)
+			}
+		default:
+		}
+		return application.BrowserReceipt{ID: link.ID, Status: "failed", Code: string(application.ErrEngineStart)}
+	})
+	if err := bridge.Restore(); err != nil {
+		logger.Unexpected(logger.Start("browser.connection", "restore"), err)
+	}
+	defer bridge.Close()
 	closing, closed := false, false
 	mygo.App.OnSecondInstance(func([]string, string) {
 		if win != nil && !closing {
@@ -57,6 +72,7 @@ func Run(logger *diagnostics.Logger) error {
 		}
 		closing = true
 		cancelPoll()
+		bridge.Close()
 		if win != nil {
 			win.Hide()
 		}
@@ -166,7 +182,7 @@ func Run(logger *diagnostics.Logger) error {
 		setMenu := func(locale string) {
 			mygo.App.SetMenu(mygo.NewMenu([]*mygo.MenuItem{
 				{Role: mygo.RoleAppMenu},
-				{Label: i18n.Text(locale, "common.file"), Submenu: []*mygo.MenuItem{{Label: i18n.Text(locale, "native.newDownload"), Accelerator: "CmdOrCtrl+N", Click: func(*mygo.MenuItem, *mygo.Window) { view.OpenNew(); win.Invalidate() }}}},
+				{Label: i18n.Text(locale, "common.file"), Submenu: []*mygo.MenuItem{{Label: i18n.Text(locale, "native.newDownload"), Accelerator: "CmdOrCtrl+N", Click: func(*mygo.MenuItem, *mygo.Window) { view.OpenNew(); win.Invalidate() }}, browserMenu(locale, win, bridge, logger)}},
 				{Role: mygo.RoleEditMenu}, {Role: mygo.RoleWindowMenu},
 			}))
 		}

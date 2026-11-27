@@ -1,0 +1,95 @@
+{
+  "appName": {
+    "message": "用 Skiff 下載"
+  },
+  "description": {
+    "message": "將選取的下載連結傳送到桌面版 Skiff。"
+  },
+  "sendLink": {
+    "message": "用 Skiff 下載"
+  },
+  "sendSelection": {
+    "message": "用 Skiff 下載選取的連結"
+  },
+  "pairHelp": {
+    "message": "在桌面版選擇「檔案 → 瀏覽器擴充功能 → 複製配對碼」，然後貼到這裡。"
+  },
+  "pairCode": {
+    "message": "配對碼"
+  },
+  "connect": {
+    "message": "連線"
+  },
+  "connected": {
+    "message": "已配對"
+  },
+  "unpaired": {
+    "message": "連接桌面版 Skiff"
+  },
+  "links": {
+    "message": "下載連結"
+  },
+  "linksHint": {
+    "message": "每行貼上一個 HTTP 或 HTTPS 連結"
+  },
+  "headers": {
+    "message": "附加請求標頭"
+  },
+  "headerHelp": {
+    "message": "需要登入的下載可貼上該網站的請求標頭，每行一個。僅傳送到這批連結的同一來源，關閉頁面後清除。"
+  },
+  "send": {
+    "message": "傳送至 Skiff"
+  },
+  "receipts": {
+    "message": "傳送結果"
+  },
+  "retry": {
+    "message": "只重試失敗項目"
+  },
+  "added": {
+    "message": "新增"
+  },
+  "duplicate": {
+    "message": "重複"
+  },
+  "failed": {
+    "message": "失敗"
+  },
+  "pending": {
+    "message": "等候回執"
+  },
+  "pairingError": {
+    "message": "請檢查配對碼，或從桌面版重新複製。"
+  },
+  "offline": {
+    "message": "無法連接桌面版。請開啟 Skiff 後重試。"
+  },
+  "unconfirmed": {
+    "message": "尚未收到有效回執，請重試。"
+  },
+  "badURL": {
+    "message": "請輸入有效的 HTTP 或 HTTPS 連結。"
+  },
+  "badHeaders": {
+    "message": "請檢查請求標頭的格式與來源。每批標頭僅可用於一個來源。"
+  },
+  "restoreHeaders": {
+    "message": "請重新填寫該網站的請求標頭後重試。"
+  },
+  "badDirectory": {
+    "message": "儲存資料夾無法使用，請在 Skiff 中檢查後重試。"
+  },
+  "diskFull": {
+    "message": "磁碟空間不足，請清理後重試。"
+  },
+  "engineError": {
+    "message": "請確認 Skiff 下載引擎已就緒後重試。"
+  },
+  "editURL": {
+    "message": "修改失敗連結"
+  },
+  "desktopError": {
+    "message": "桌面版無法加入佇列"
+  }
+}

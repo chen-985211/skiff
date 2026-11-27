@@ -2,6 +2,8 @@
 
 依赖：Go 1.27.3+、aria2（macOS 可用 `brew install aria2`）；MyGo 版本锁定在 go.mod。
 
+完整检查还使用 Node.js 22 或以上版本运行浏览器扩展的回执测试。
+
 | 目的 | 命令 |
 | --- | --- |
 | 获取依赖 | `go mod download` |
@@ -24,6 +26,19 @@
 像素回归使用 `TestRender` 前缀。`make check` 用常规构建运行这组用例，用竞态检测运行其余单元、契约和集成用例。单独复现某个测试时可加 `-count=1` 强制重新执行。
 
 真实下载测试只访问本机 HTTP 服务；不需要密钥或账户。若找不到 aria2，integration 应失败并解释依赖，不能静默跳过。基础版仅宣告当前实测的 macOS arm64，其他平台需原生验证。
+
+## 浏览器扩展验收
+
+`make check` 会运行扩展回执的 Node.js 单元测试。`make test-browser` 另外启动真实浏览器、独立 aria2、本地 HTTP 服务和临时浏览器配置，覆盖从工具栏发送网页选区、失败重试以及浏览器原生下载。浏览器测试需要 Playwright 和支持 `Extensions.triggerAction` 的桌面 Chromium，本机已验证 Chrome for Testing 156。
+
+如果已有 Playwright，可以通过 `SKIFF_PLAYWRIGHT_MODULE` 指定其包目录，通过 `SKIFF_CHROMIUM_EXECUTABLE` 指定 Chrome for Testing 可执行文件。也可以在临时目录准备测试依赖：
+
+```sh
+skiff_browser_tools=$(mktemp -d)
+npm install --prefix "$skiff_browser_tools" playwright
+"$skiff_browser_tools/node_modules/.bin/playwright" install chromium
+SKIFF_PLAYWRIGHT_MODULE="$skiff_browser_tools/node_modules/playwright" make test-browser
+```
 
 ## 局部操作闪烁排查
 
