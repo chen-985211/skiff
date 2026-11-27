@@ -136,7 +136,7 @@ func TestRecentDirectoryMenuFitsAboveComposerAndUpdatesDraft(t *testing.T) {
 	}
 }
 
-func TestRenderTaskRateDropdownUsesCardMaterial(t *testing.T) {
+func TestRenderTaskRateDropdownStaysFlatAcrossCards(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		dark  bool
@@ -179,9 +179,8 @@ func TestRenderTaskRateDropdownUsesCardMaterial(t *testing.T) {
 					t.Error("hover should change the trigger surface")
 				}
 			}
-			translucent := !tc.prefs.ReduceTransparency && !tc.prefs.HighContrast
-			if change := changedFraction(faces[0], faces[1], 2); translucent && change < .25 || !translucent && change > 0 {
-				t.Errorf("fraction of trigger surface reflecting the card: %.2f", change)
+			if change := changedFraction(faces[0], faces[1], 2); change > 0 {
+				t.Errorf("card artwork shows through %.2f of the flat trigger", change)
 			}
 		})
 	}

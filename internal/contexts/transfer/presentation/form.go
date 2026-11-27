@@ -22,6 +22,17 @@ const (
 	composeToolWidth    = 100
 )
 
+// The back button and folder picker occupy the leading column. Other glyphs
+// center in it, with text starting at the same inset in each row.
+const (
+	formLeadingWidth = 32
+	formGlyphSize    = 16
+	formLabelGap     = 8
+	formTextInset    = formLeadingWidth + formLabelGap
+	formGlyphInset   = (formLeadingWidth - formGlyphSize) / 2
+	formGlyphTextGap = formTextInset - formGlyphInset - formGlyphSize
+)
+
 func (v *View) newDialog(c *ui.Context, p palette, anchor ui.Rect, reveal float32) {
 	windowW, windowH := c.Size()
 	const left = sidebarWidth + workspaceInset
@@ -357,7 +368,7 @@ func (v *View) composeDestination(c *ui.Context, p palette) {
 			})
 		}
 		if v.Snapshot.Preferences.RecentDirectories[0] != "" {
-			dropdown(c.Key("recent-destinations"), p, tr(c, "download.chooseDirectory"), "", v.Busy, func(m *ui.Menu) {
+			dropdownControl(c.Key("recent-destinations"), p, tr(c, "download.chooseDirectory"), "", v.Busy, composerSelect, func(m *ui.Menu) {
 				w, _ := c.Size()
 				m.MaxWidth(min(400, w-24))
 				if v.Actions.PickDirectory != nil && m.Item(tr(c, "common.chooseFolder")).Chosen() {
@@ -380,8 +391,8 @@ func (v *View) composeDestination(c *ui.Context, p palette) {
 			if v.Actions.PickDirectory != nil && label.Hovered() {
 				label.Background(p.panel.Alpha(.45))
 			}
-			label.Size(30, 32).Center().Children(func() {
-				ui.Icon(c, icons["folder"]).FontSize(15).TextColor(p.muted)
+			label.Size(formLeadingWidth, dropdownHeight).Center().Children(func() {
+				ui.Icon(c, icons["folder"]).Size(formGlyphSize, formGlyphSize).TextColor(p.muted)
 			})
 			if v.Actions.PickDirectory != nil && label.Clicked() {
 				pick()

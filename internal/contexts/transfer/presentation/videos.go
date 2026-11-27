@@ -57,12 +57,7 @@ func qualityText(c *ui.Context, f application.VideoFormat) string {
 	return strings.ToUpper(f.Extension)
 }
 
-// The checkmark sits under the back arrow. Its label and the options below
-// share the same leading edge as the results heading.
 const (
-	videoCheckInset    = 8
-	videoCheckGap      = 16
-	videoTitleInset    = videoCheckInset + 16 + videoCheckGap
 	videoHeadingHeight = 40
 	videoOptionsHeight = dropdownHeight + 4
 	videoRowPadding    = 4
@@ -93,8 +88,8 @@ func (v *View) videoResult(c *ui.Context, p palette, row *videoRow, selected *bo
 	box := ui.Column(c).FillWidth().Padding(videoRowPadding, 0)
 	open := box.AnimateTo("options", amount(*selected), colorFade)
 	box.Children(func() {
-		ui.Row(c).FillWidth().Height(videoHeadingHeight).Padding(0, 0, 0, videoCheckInset).AlignItems(ui.Center).Gap(8).Children(func() {
-			check := ui.Checkbox(c, selected, "").Transition(controlMotion).Grow(1).MinWidth(0).Gap(videoCheckGap).
+		ui.Row(c).FillWidth().Height(videoHeadingHeight).Padding(0, 0, 0, formGlyphInset).AlignItems(ui.Center).Gap(8).Children(func() {
+			check := ui.Checkbox(c, selected, "").Transition(controlMotion).Grow(1).MinWidth(0).Gap(formGlyphTextGap).
 				Label(item.Title).Tooltip(item.Title).Disabled(v.Busy)
 			check.Children(func() {
 				ui.Text(c, item.Title).Grow(1).MinWidth(0).SingleLine().TruncateMiddle().FontSize(13).FontWeight(540)
@@ -107,10 +102,10 @@ func (v *View) videoResult(c *ui.Context, p palette, row *videoRow, selected *bo
 			}
 		})
 		if open > 0 || *selected {
-			ui.Row(c.Key("video-options")).Transition(pageFade).Height(videoOptionsHeight*open).Opacity(open).Clip().FillWidth().Padding(0, 0, 0, videoTitleInset).
+			ui.Row(c.Key("video-options")).Transition(pageFade).Height(videoOptionsHeight*open).Opacity(open).Clip().FillWidth().Padding(0, 0, 0, formTextInset).
 				IgnoreInput(!*selected).AccessHidden(!*selected).Children(func() {
-				bar := ui.Row(c).Height(dropdownHeight).MinWidth(0).AlignItems(ui.Center).Clip()
-				dropdownSurface(c, bar, p).Children(func() { v.videoOptions(c, p, row) })
+				ui.Row(c).Height(dropdownHeight).MinWidth(0).AlignItems(ui.Center).Radius(cornerSmall).Background(p.panel).Clip().
+					Children(func() { v.videoOptions(c, p, row) })
 			})
 		}
 	})
@@ -137,7 +132,7 @@ func (v *View) videoOptions(c *ui.Context, p palette, row *videoRow) {
 	if len(item.Subtitles) == 0 {
 		return
 	}
-	ui.Box(c).Size(1, 16).Shrink(0).Background(p.muted.Alpha(.32)).IgnoreInput(true).AccessHidden(true)
+	ui.Box(c).Size(1, 16).Shrink(0).Background(p.muted.Alpha(.22)).IgnoreInput(true).AccessHidden(true)
 	off := tr(c, "video.noSubtitle")
 	caption := off
 	if row.subtitle >= 0 {

@@ -37,6 +37,7 @@ func init() {
 		"plus":     "M11 3h2v8h8v2h-8v8h-2v-8H3v-2h8z",
 		"search":   "M7 3h6l4 4v6l-4 4H7l-4-4V7z M16 16l5 5",
 		"captions": "M4 5h16l1 1v12l-1 1H4l-1-1V6z M10 10H7v4h3 M17 10h-3v4h3",
+		"filter":   "M3 6h18M6 12h12m-9 6h6",
 		"tray":     "M3 13l4-8h10l4 8v5l-3 2H3z M3 13h5l2 3h4l2-3h5",
 		"chevron":  "M6 9l6 6 6-6",
 	}

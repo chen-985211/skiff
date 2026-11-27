@@ -171,10 +171,10 @@ func (v *View) resultsHeader(c *ui.Context, p palette, phase float32, active boo
 		key = "video.list"
 	}
 	row := ui.Row(c.Key("result-navigation")).Transition(pageFade).Absolute().Left(0).Right(0).Top(0).Bottom(0).
-		AlignItems(ui.Center).Gap(8).Opacity(editorOpacity(phase)).IgnoreInput(!active).AccessHidden(!active)
+		AlignItems(ui.Center).Gap(formLabelGap).Opacity(editorOpacity(phase)).IgnoreInput(!active).AccessHidden(!active)
 	row.Children(func() {
 		label := tr(c, "download.backToLinks")
-		back := ui.ButtonBase(c.Key("back")).Transition(controlMotion).Size(32, 32).Radius(cornerSmall).
+		back := ui.ButtonBase(c.Key("back")).Transition(controlMotion).Size(formLeadingWidth, formHeaderHeight).Radius(cornerSmall).
 			Center().Label(label).Tooltip(label).FocusRing(true).Disabled(v.Busy)
 		if back.Hovered() || back.FocusVisible() {
 			back.Background(p.panel.Alpha(.6))
@@ -222,7 +222,7 @@ func (v *View) attachmentPreview(c *ui.Context, p palette) {
 	ui.Column(c).FillWidth().Gap(6).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
 			choose := tr(c, "attachments.byType")
-			dropdown(c.Key("attachment-types"), p, choose, choose, v.Busy, func(m *ui.Menu) {
+			dropdownControl(c.Key("attachment-types"), p, choose, choose, v.Busy, composerSelect, func(m *ui.Menu) {
 				unchecked := make(map[string]bool, len(a.types))
 				for i, f := range a.files {
 					if !a.selected[i] {
@@ -251,12 +251,12 @@ func (v *View) attachmentPreview(c *ui.Context, p palette) {
 				if m.Item(tr(c, "attachments.none")).Chosen() {
 					clear(a.selected)
 				}
-			})
+			}, icons["filter"])
 		})
 		ui.List(c.Key("attachment-files"), &a.list, len(a.files), func(i int) {
 			f := a.files[i]
-			ui.Row(c.Key(f.URL)).FillWidth().Height(38).AlignItems(ui.Center).Gap(8).Children(func() {
-				ui.Checkbox(c, &a.selected[i], f.Title).Transition(controlMotion).Grow(1).MinWidth(0).Label(f.Title).Tooltip(f.Title).Disabled(v.Busy)
+			ui.Row(c.Key(f.URL)).FillWidth().Height(38).Padding(0, 0, 0, formGlyphInset).AlignItems(ui.Center).Gap(8).Children(func() {
+				ui.Checkbox(c, &a.selected[i], f.Title).Transition(controlMotion).Gap(formGlyphTextGap).Grow(1).MinWidth(0).Label(f.Title).Tooltip(f.Title).Disabled(v.Busy)
 				ui.Text(c, f.Filename).MaxWidthPercent(40).FontSize(12).SingleLine().TruncateMiddle().Tooltip(f.Filename).TextColor(p.muted)
 				if queued[f.URL] {
 					ui.Text(c, tr(c, "attachments.queued")).Transition(pageFade).Shrink(0).SingleLine().FontSize(11).TextColor(p.active)

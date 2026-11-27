@@ -3,6 +3,7 @@ package transfer_test
 import (
 	"context"
 	"image"
+	"image/color"
 	"math"
 	"testing"
 	"time"
@@ -80,42 +81,66 @@ func TestVideoSelectorsAlignWithHeadingAndKeepColumnsWhenValueChanges(t *testing
 	}
 }
 
-func TestRenderAttachmentDropdownsStandOutAgainstSheet(t *testing.T) {
+func TestRenderDropdownsMatchSelectedSourceTab(t *testing.T) {
 	for _, dark := range []bool{false, true} {
 		for _, opaque := range []bool{false, true} {
-			api := attachmentPreviewAPI{Service: service(t, &fakeEngine{}, &fakeRepo{}), result: []application.Attachment{
+			base := service(t, &fakeEngine{}, &fakeRepo{})
+			files := attachmentPreviewAPI{Service: base, result: []application.Attachment{
 				{Title: "Notes", Filename: "notes.pdf", URL: "https://example.test/notes.pdf", Type: "PDF"},
 			}}
-			done := make(chan func(), 1)
-			v := presentation.New(api, presentation.Actions{Dispatch: func(f func()) { done <- f }})
-			v.Snapshot = api.Snapshot()
-			v.Snapshot.Preferences.StaticBackground = true
-			v.Snapshot.Preferences.RecentDirectories[0] = v.Snapshot.Directory
-			v.OpenNew()
-			v.URLs = "https://example.test/course"
-			s := ui.NewTesterWith(v.Render, 900, 600, ui.TesterOptions{Dark: dark, Preferences: ui.Preferences{ReduceMotion: true, ReduceTransparency: opaque}})
-			chooseSource(t, s, "查找网页内容")
-			chooseSource(t, s, "查找附件")
-			attachmentCompletion(t, done)()
-			s.Move(2, 2)
-			s.Advance(time.Second)
-			for _, name := range []string{"按类型勾选", "选择保存目录"} {
-				r := sourceBounds(t, s, ui.RoleMenuButton, name)
-				im := s.Image()
-				x := int(r.X + r.W/2)
-				face := im.RGBAAt(x, int(r.Y+5))
-				sheet := im.RGBAAt(x, int(r.Y-3))
-				if int(sheet.G)-int(face.G) < 15 || int(face.B)-int(face.R) < 16 {
-					t.Errorf("%s dark=%t opaque=%t: face %v washes into sheet %v", name, dark, opaque, face, sheet)
-				}
+			cases := []struct {
+				api                  presentation.API
+				action, menu, option string
+				triggers             []string
+			}{
+				{files, "查找附件", "按类型勾选", "PDF", []string{"按类型勾选", "选择保存目录"}},
+				{videoControlsAPI{base}, "查找视频", "字幕", longSubtitle, []string{"格式", "字幕"}},
 			}
-			chooseSource(t, s, "按类型勾选")
-			item := sourceBounds(t, s, ui.RoleMenuItemCheckBox, "PDF")
-			s.Move(2, 2)
-			s.Advance(time.Second)
-			fill := s.Image().RGBAAt(int(item.X+item.W-12), int(item.Y+item.H/2))
-			if int(fill.B)-int(fill.R) < 12 {
-				t.Errorf("menu lost its tint in dark=%t opaque=%t: %v", dark, opaque, fill)
+			for _, tc := range cases {
+				done := make(chan func(), 1)
+				v := presentation.New(tc.api, presentation.Actions{Dispatch: func(f func()) { done <- f }})
+				v.Snapshot = base.Snapshot()
+				v.Snapshot.Preferences.StaticBackground = true
+				v.Snapshot.Preferences.RecentDirectories[0] = v.Snapshot.Directory
+				v.OpenNew()
+				v.URLs = "https://example.test/course"
+				s := ui.NewTesterWith(v.Render, 900, 600, ui.TesterOptions{Dark: dark, Preferences: ui.Preferences{ReduceMotion: true, ReduceTransparency: opaque}})
+				s.Advance(time.Second)
+				tabs := sourceBounds(t, s, ui.RoleRadioGroup, "下载类型")
+				tabFace := s.Image().RGBAAt(int(tabs.X+tabs.W/4), int(tabs.Y+6))
+				chooseSource(t, s, "查找网页内容")
+				chooseSource(t, s, tc.action)
+				attachmentCompletion(t, done)()
+				s.Move(2, 2)
+				s.Advance(time.Second)
+				for _, name := range tc.triggers {
+					r := sourceBounds(t, s, ui.RoleMenuButton, name)
+					im := s.Image()
+					x := int(r.X + r.W/2)
+					top := im.RGBAAt(x, int(r.Y+3))
+					base := im.RGBAAt(x, int(r.Y+r.H-3))
+					if top != tabFace || base != tabFace {
+						t.Errorf("%s dark=%t opaque=%t: top %v, bottom %v, selected source tab %v", name, dark, opaque, top, base, tabFace)
+					}
+				}
+				chooseSource(t, s, tc.menu)
+				item := sourceBounds(t, s, ui.RoleMenuItemCheckBox, tc.option)
+				s.Move(2, 2)
+				s.Advance(time.Second)
+				fill := s.Image().RGBAAt(int(item.X+item.W-12), int(item.Y+item.H/2))
+				if fill != tabFace {
+					t.Errorf("dark=%t opaque=%t: menu face %v, selected source tab %v", dark, opaque, fill, tabFace)
+				}
+				menu := sourceBounds(t, s, ui.RoleMenu, "")
+				outside := func() color.RGBA {
+					return s.Image().RGBAAt(int(menu.X+menu.W)+2, int(menu.Y+menu.H/2))
+				}
+				opened := outside()
+				s.Key(0, ui.KeyEscape)
+				s.Advance(time.Second)
+				if closed := outside(); opened != closed {
+					t.Errorf("%s casts a shadow beyond its edge: open %v, closed %v", tc.menu, opened, closed)
+				}
 			}
 		}
 	}

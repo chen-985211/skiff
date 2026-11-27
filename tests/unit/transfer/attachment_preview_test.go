@@ -3,6 +3,8 @@ package transfer_test
 import (
 	"context"
 	"fmt"
+	"image"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -160,6 +162,73 @@ func TestSelectingAttachmentTypesPreservesOtherChecks(t *testing.T) {
 	chooseSource(t, scene, "PDF")
 	if !scene.HasText("已选 1 / 2") {
 		t.Fatal(scene.Texts())
+	}
+}
+
+func TestRenderAttachmentResultsAlignHeaderFilterFilesAndDestination(t *testing.T) {
+	for _, tc := range []struct {
+		width  int
+		recent bool
+	}{{800, false}, {1020, true}} {
+		api := attachmentPreviewAPI{Service: service(t, &fakeEngine{}, &fakeRepo{}), result: []application.Attachment{
+			{Title: "Course notes", Filename: "notes.pdf", URL: "https://example.test/notes.pdf", Type: "PDF"},
+		}}
+		done := make(chan func(), 1)
+		v := presentation.New(api, presentation.Actions{
+			Dispatch: func(f func()) { done <- f }, PickDirectory: func(string, func(string, error)) {},
+		})
+		v.Snapshot = api.Snapshot()
+		v.Snapshot.Directory = filepath.Join(t.TempDir(), "Handouts")
+		pickerRole := ui.RoleButton
+		if tc.recent {
+			v.Snapshot.Preferences.RecentDirectories[0] = v.Snapshot.Directory
+			pickerRole = ui.RoleMenuButton
+		}
+		v.OpenNew()
+		v.URLs = "https://example.test/course"
+		s := interactionScene(v, tc.width, 600)
+		chooseSource(t, s, "查找网页内容")
+		chooseSource(t, s, "查找附件")
+		attachmentCompletion(t, done)()
+		s.Frame()
+		chooseSource(t, s, "Course notes")
+		s.Move(2, 2)
+
+		back := sourceBounds(t, s, ui.RoleButton, "返回链接")
+		axis := int(back.X + back.W/2)
+		check := sourceBounds(t, s, ui.RoleCheckBox, "Course notes")
+		picker := sourceBounds(t, s, pickerRole, "选择保存目录")
+		title := sourceBounds(t, s, ui.RoleText, "网页附件")
+		filter := sourceBounds(t, s, ui.RoleMenuButton, "按类型勾选")
+		path := sourceBounds(t, s, ui.RoleTextField, "保存目录")
+		// A menu button and a checkbox expose a single accessible name each.
+		// Measure their visible glyphs on either side of the column gap.
+		im := s.Image()
+		ink := func(row ui.Rect, left, right int) image.Rectangle {
+			cy := int(row.Y + row.H/2)
+			var bounds image.Rectangle
+			for x := left; x < right; x++ {
+				for y := cy - 6; y <= cy+6; y++ {
+					// Even a half-covered pixel on the thin filter icon is ink at 1x.
+					if im.RGBAAt(x, y).G < 175 {
+						bounds = bounds.Union(image.Rect(x, y, x+1, y+1))
+					}
+				}
+			}
+			return bounds
+		}
+		for _, row := range []ui.Rect{filter, check, picker} {
+			b := ink(row, int(back.X)+2, int(back.X+back.W)-5)
+			if center := (b.Min.X + b.Max.X) / 2; b.Empty() || center < axis-1 || center > axis+1 {
+				t.Errorf("width=%d: icon in %v at %v should center at %d", tc.width, row, b, axis)
+			}
+		}
+		for _, row := range []ui.Rect{filter, check, path} {
+			b := ink(row, int(back.X+back.W), int(title.X)+10)
+			if b.Empty() || b.Min.X < int(title.X)-1 || b.Min.X > int(title.X)+2 {
+				t.Errorf("width=%d: text in %v starts at %d, heading at %.1f", tc.width, row, b.Min.X, title.X)
+			}
+		}
 	}
 }
 
