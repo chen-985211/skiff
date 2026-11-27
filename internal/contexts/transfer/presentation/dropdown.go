@@ -5,6 +5,15 @@ import "github.com/egoist/mygo/ui"
 // dropdown owns the trigger and the in-window menu. Its local accent colors
 // are used by MyGo for both the highlighted label and its check mark.
 func dropdown(c *ui.Context, p palette, label, value string, disabled bool, build func(*ui.Menu), icon ...*ui.SVG) ui.Element {
+	return dropdownControl(c, p, label, value, disabled, false, build, icon...)
+}
+
+// An action inside a text field stays quiet at rest and opens toward the field.
+func fieldActionMenu(c *ui.Context, p palette, label string, disabled bool, build func(*ui.Menu)) ui.Element {
+	return dropdownControl(c, p, label, label, disabled, true, build, icons["search"])
+}
+
+func dropdownControl(c *ui.Context, p palette, label, value string, disabled, fieldAction bool, build func(*ui.Menu), icon ...*ui.SVG) ui.Element {
 	prefs := c.Preferences()
 	menu := *c.Theme()
 	menu.Surface = p.panel.Mix(p.tint, .16)
@@ -20,7 +29,13 @@ func dropdown(c *ui.Context, p palette, label, value string, disabled bool, buil
 		open := ui.Local(trigger, "expanded", func() bool { return false })
 		wasOpen := *open
 		var menuPanel ui.Element
+		var at, self ui.Anchor
+		if fieldAction {
+			at, self = ui.AnchorTopEnd, ui.AnchorBottomEnd
+			trigger.Height(28).Gap(5).PaddingX(8).Radius(cornerSmall)
+		}
 		trigger.PopoverMenuButton(build, ui.PopoverMenuButtonOptions{
+			At: at, Self: self,
 			Open: open,
 			Panel: func(panel ui.Element) {
 				menuPanel = panel
@@ -41,6 +56,9 @@ func dropdown(c *ui.Context, p palette, label, value string, disabled bool, buil
 		if !prefs.ReduceTransparency && !prefs.HighContrast {
 			fill = fill.Alpha(.55)
 		}
+		if fieldAction {
+			fill = ui.Transparent
+		}
 		if prefs.HighContrast {
 			edge = p.border
 		}
@@ -59,7 +77,12 @@ func dropdown(c *ui.Context, p palette, label, value string, disabled bool, buil
 				ui.Icon(c, icon[0]).Size(15, 15).TextColor(p.muted).AccessHidden(true)
 			}
 			if value != "" {
-				ui.Text(c, value).Transition(pageFade).Grow(1).MinWidth(0).SingleLine().TruncateMiddle().FontSize(13).FontWeight(520).ContentTransition(textChange)
+				caption := ui.Text(c, value).Transition(pageFade).SingleLine().FontSize(13).FontWeight(520).ContentTransition(textChange)
+				if fieldAction {
+					caption.Shrink(0).TextColor(p.muted).FontSize(12)
+				} else {
+					caption.Grow(1).MinWidth(0).TruncateMiddle()
+				}
 			}
 			ui.Icon(c, icons["chevron"]).Size(14, 14).Shrink(0).Rotate(angle).TextColor(p.muted)
 		})

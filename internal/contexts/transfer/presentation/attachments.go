@@ -10,15 +10,17 @@ import (
 )
 
 type attachmentDraft struct {
-	video    bool
-	videos   []videoRow
-	open     bool
-	files    []application.Attachment
-	types    []string
-	selected []bool
-	list     ui.ListState
-	cancel   context.CancelFunc
-	lookup   uint64
+	focusBack   bool
+	lookupVideo bool
+	video       bool
+	videos      []videoRow
+	open        bool
+	files       []application.Attachment
+	types       []string
+	selected    []bool
+	list        ui.ListState
+	cancel      context.CancelFunc
+	lookup      uint64
 }
 
 func (a *attachmentDraft) cancelLookup() {
@@ -49,7 +51,6 @@ func (a *attachmentDraft) selectRemaining(urls []string) {
 	}
 }
 
-func (v *View) findAttachments() { v.findPage(false) }
 func (v *View) findPage(video bool) {
 	a := &v.attachments
 	api := v.API
@@ -65,6 +66,7 @@ func (v *View) findPage(video bool) {
 	a.lookup++
 	seq := a.lookup
 	a.cancel = cancel
+	a.lookupVideo = video
 	go func() {
 		defer cancel()
 		var files []application.Attachment
@@ -88,6 +90,7 @@ func (v *View) findPage(video bool) {
 				return
 			}
 			a.video = video
+			a.focusBack = true
 			if video {
 				a.setVideos(videos)
 				a.open = true
@@ -107,49 +110,94 @@ func (v *View) findPage(video bool) {
 	}()
 }
 
-func (v *View) attachmentTool(c *ui.Context, ink, btInk float32, disabled bool) {
-	if v.API == nil || !application.IsAttachmentPageURL(v.URLs) {
-		return
-	}
+func (v *View) backToPageLink() {
+	v.attachments.open = false
+	v.attachments.focusBack = false
+	v.focusLinks = true
+	v.FormError = nil
+}
+
+func (v *View) pageLookupAction(c *ui.Context, p palette, presence float32, eligible bool) {
 	a := &v.attachments
-	key := "attachments.find"
-	if a.cancel != nil {
-		key = "attachments.cancel"
-	} else if a.open {
-		key = "download.backToLinks"
-	}
-	caption := tr(c, key)
-	active := !v.advanced && v.bt.tab == 0
-	if !active && (ink == 1 || btInk == 1) {
-		return
-	}
-	tool := ui.Box(c.Key("find-attachments")).Transition(pageFade).Absolute().Right(0).Top(0).Bottom(0).
-		Opacity(editorOpacity(1-ink) * editorOpacity(1-btInk)).IgnoreInput(!active).AccessHidden(!active)
-	tool.Row().AlignItems(ui.Center).Gap(4).Children(func() {
-		title := caption
-		if !a.open && a.cancel == nil {
-			title = tr(c, "video.filesButton")
+	active := eligible && !v.advanced && v.bt.tab == 0 && !a.open && v.DialogOpen
+	anchor := ui.Box(c.Key("lookup-action")).Transition(pageFade).Absolute().Bottom(5).Left(7).Right(7).Height(32).
+		Opacity(presence).IgnoreInput(!active).AccessHidden(!active)
+	pending := a.cancel != nil || a.open
+	phase := anchor.AnimateTo("pending", amount(pending), colorFade)
+	anchor.Children(func() {
+		if !pending || phase < 1 {
+			ui.Row(c.Key("lookup-menu")).Transition(pageFade).Absolute().Right(0).Bottom(0).
+				Opacity(editorOpacity(1 - phase)).IgnoreInput(pending).AccessHidden(pending).Children(func() {
+				label := tr(c, "page.find")
+				fieldActionMenu(c, p, label, v.Busy || !active || pending, func(m *ui.Menu) {
+					if m.Item(tr(c, "attachments.find")).Chosen() {
+						v.findPage(false)
+					}
+					if m.Item(tr(c, "video.find")).Chosen() {
+						v.findPage(true)
+					}
+				})
+			})
 		}
-		if secondaryAction(c, title).Label(caption).Tooltip(caption).PaddingX(7).FocusRing(true).Disabled(disabled || !active).Clicked() {
-			switch {
-			case a.cancel != nil:
-				a.cancelLookup()
-			case a.open:
-				a.open = false
-				v.focusLinks = true
-				v.FormError = nil
-			default:
-				v.findAttachments()
+		if pending || phase > 0 {
+			key := "page.findingFiles"
+			if a.lookupVideo {
+				key = "page.findingVideos"
 			}
-			c.Invalidate()
-		}
-		if !a.open && a.cancel == nil {
-			label := tr(c, "video.find")
-			if secondaryAction(c, tr(c, "video.videoButton")).Label(label).Tooltip(label).PaddingX(7).FocusRing(true).Disabled(disabled || !active).Clicked() {
-				v.findPage(true)
+			stop := ui.ButtonBase(c.Key("cancel-lookup")).Transition(controlMotion).Absolute().Right(0).Bottom(0).
+				Height(32).PaddingX(8).Radius(cornerSmall).Row().AlignItems(ui.Center).Gap(6).
+				Opacity(editorOpacity(phase)).IgnoreInput(!pending).AccessHidden(!pending).
+				Label(tr(c, "attachments.cancel")).Tooltip(tr(c, "attachments.cancel")).FocusRing(true).Disabled(v.Busy)
+			if stop.Hovered() {
+				stop.Background(p.panel.Alpha(.45))
+			}
+			stop.Children(func() {
+				ui.Text(c, tr(c, key)).FontSize(12).TextColor(p.muted).SingleLine()
+				ui.Icon(c, icons["close"]).Size(13, 13).TextColor(p.muted).AccessHidden(true)
+			})
+			if stop.Clicked() {
+				a.cancelLookup()
+				v.focusLinks = true
 				c.Invalidate()
 			}
 		}
+	})
+}
+
+func (v *View) resultsHeader(c *ui.Context, p palette, phase float32, active bool) {
+	a := &v.attachments
+	key := "attachments.files"
+	if a.video {
+		key = "video.list"
+	}
+	row := ui.Row(c.Key("result-navigation")).Transition(pageFade).Absolute().Left(0).Right(0).Top(0).Bottom(0).
+		AlignItems(ui.Center).Gap(8).Opacity(editorOpacity(phase)).IgnoreInput(!active).AccessHidden(!active)
+	row.Children(func() {
+		label := tr(c, "download.backToLinks")
+		back := ui.ButtonBase(c.Key("back")).Transition(controlMotion).Size(32, 32).Radius(cornerSmall).
+			Center().Label(label).Tooltip(label).FocusRing(true).Disabled(v.Busy)
+		if back.Hovered() || back.FocusVisible() {
+			back.Background(p.panel.Alpha(.6))
+		}
+		back.Children(func() {
+			ui.Icon(c, icons["chevron"]).Size(17, 17).Rotate(90).TextColor(c.Theme().Text).AccessHidden(true)
+		})
+		if active && a.focusBack {
+			back.Focus()
+			a.focusBack = false
+		}
+		if back.Clicked() {
+			v.backToPageLink()
+			c.Invalidate()
+		}
+		ui.Text(c, tr(c, key)).FontSize(15).FontWeight(620).SingleLine().Grow(1).MinWidth(0)
+		selected := 0
+		for _, on := range a.selected {
+			if on {
+				selected++
+			}
+		}
+		ui.Text(c, trf(c, "attachments.count", i18n.Args{"selected": selected, "total": len(a.selected)})).SingleLine().FontSize(12).TextColor(p.muted).ContentTransition(numberChange)
 	})
 }
 
@@ -204,13 +252,6 @@ func (v *View) attachmentPreview(c *ui.Context, p palette) {
 					clear(a.selected)
 				}
 			})
-			selected := 0
-			for _, on := range a.selected {
-				if on {
-					selected++
-				}
-			}
-			ui.Text(c, trf(c, "attachments.count", i18n.Args{"selected": selected, "total": len(a.files)})).SingleLine().FontSize(12).TextColor(p.muted).ContentTransition(numberChange)
 		})
 		ui.List(c.Key("attachment-files"), &a.list, len(a.files), func(i int) {
 			f := a.files[i]

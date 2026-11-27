@@ -30,12 +30,55 @@ func TestBatchVideosInspectDirectFilesAfterSegmentedSources(t *testing.T) {
 	}
 }
 
+func TestVideoOutputOmitsSourceMediaExtension(t *testing.T) {
+	for _, format := range []string{"mp4", "webm"} {
+		engine := &fakeEngine{}
+		s := service(t, engine, &fakeRepo{})
+		v := application.VideoSelection{Title: "sintel-short.mp4", Format: application.VideoFormat{URL: "https://example.test/movie." + format, Extension: format}, Subtitle: &application.VideoSubtitle{URL: "https://example.test/en.vtt", Extension: "vtt", Language: "en"}}
+		_, err := s.AddVideos(t.Context(), []application.VideoSelection{v}, s.Snapshot().Directory, 0, application.NetworkSettings{})
+		if err != nil || len(engine.enqueued) != 2 || engine.enqueued[0].OutputName != "sintel-short."+format || engine.enqueued[1].OutputName != "sintel-short.en.vtt" {
+			t.Fatalf("unexpected output names: %v, %v", engine.enqueued, err)
+		}
+	}
+}
+
 type previewVideoAPI struct{ *application.Service }
 
 func (api previewVideoAPI) FindVideos(context.Context, string, application.NetworkSettings) ([]application.PageVideo, error) {
 	f := []application.VideoFormat{{URL: "https://example.test/lesson.mp4", Extension: "mp4", Height: 720}}
 	return []application.PageVideo{{Title: "预告", Formats: f}, {Title: "公开课", Formats: f, Target: true}}, nil
 }
+func TestPageResultsKeepSelectionAfterCorrectingAdvancedOptions(t *testing.T) {
+	done := make(chan func(), 1)
+	api := previewVideoAPI{service(t, &fakeEngine{}, &fakeRepo{})}
+	v := presentation.New(api, presentation.Actions{Dispatch: func(f func()) { done <- f }})
+	v.Snapshot = api.Snapshot()
+	v.OpenNew()
+	v.URLs = "https://example.test/course#lesson"
+	scene := interactionScene(v, 800, 560)
+	for _, label := range []string{"高级选项", "单文件连接上限"} {
+		chooseSource(t, scene, label)
+	}
+	scene.Type("20")
+	for _, label := range []string{"返回链接", "查找网页内容", "查找视频"} {
+		chooseSource(t, scene, label)
+	}
+	attachmentCompletion(t, done)()
+	scene.Frame()
+	chooseSource(t, scene, "开始下载")
+	if _, ok := scene.AccessByRole(ui.RoleTabList, "高级下载选项"); !ok {
+		t.Fatalf("validation did not restore the options toolbar: %v", scene.Texts())
+	}
+	chooseSource(t, scene, "单文件连接上限")
+	scene.Key(ui.Cmd, ui.KeyA)
+	scene.Type("2")
+	scene.Key(0, ui.KeyEscape)
+	scene.Frame()
+	if !scene.HasText("已选 1 / 2") || !scene.Focused("返回链接") {
+		t.Fatalf("lost selection or focus after editing: %v", scene.Texts())
+	}
+}
+
 func TestRenderVideoOptionsReverseAndRespectReducedMotion(t *testing.T) {
 	for _, reduced := range []bool{false, true} {
 		done := make(chan func(), 1)
@@ -44,6 +87,7 @@ func TestRenderVideoOptionsReverseAndRespectReducedMotion(t *testing.T) {
 		v.URLs = "https://example.test/course#lesson"
 		scene := ui.NewTesterWith(v.Render, 800, 560, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: reduced, ReduceTransparency: true}})
 		scene.Advance(time.Second)
+		chooseSource(t, scene, "查找网页内容")
 		chooseSource(t, scene, "查找视频")
 		attachmentCompletion(t, done)()
 		scene.Advance(time.Second)

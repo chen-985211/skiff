@@ -28,6 +28,7 @@ func TestAttachmentEmptyStateAndStaleLookup(t *testing.T) {
 	v.OpenNew()
 	v.URLs = "https://example.org/lessons"
 	tt := interactionScene(v, 800, 560)
+	chooseSource(t, tt, "查找网页内容")
 	chooseSource(t, tt, "查找附件")
 	first := attachmentCompletion(t, done)
 	tt.Key(0, ui.KeyEscape)
@@ -38,13 +39,26 @@ func TestAttachmentEmptyStateAndStaleLookup(t *testing.T) {
 	if _, ok := tt.AccessByRole(ui.RoleTextField, "下载链接"); !ok {
 		t.Fatal("late result replaced the reopened draft")
 	}
+	chooseSource(t, tt, "查找网页内容")
 	chooseSource(t, tt, "查找附件")
 	attachmentCompletion(t, done)()
 	tt.Frame()
 	if !tt.HasText("未找到直链附件。若文件在详情页中，请打开详情页后再查找。") {
 		t.Fatal(tt.Texts())
 	}
-	chooseSource(t, tt, "返回链接")
+	back := sourceBounds(t, tt, ui.RoleButton, "返回链接")
+	panel := sourceBounds(t, tt, ui.RoleDialog, "新建下载")
+	if back.X > panel.X+24 || !tt.Focused("返回链接") {
+		t.Fatalf("results need a focused leading back button: %v in %v", back, panel)
+	}
+	if _, exists := tt.AccessByRole(ui.RoleButton, "高级选项"); exists {
+		t.Fatal("source toolbar leaked into results")
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if !v.DialogOpen || !tt.Focused("下载链接") {
+		t.Fatal("Escape did not return to the URL field")
+	}
 	if v.URLs != "https://example.org/lessons" {
 		t.Fatal("lost page URL")
 	}
@@ -60,6 +74,7 @@ func TestRenderAttachmentPreviewTransition(t *testing.T) {
 		scene := ui.NewTesterWith(v.Render, 800, 560, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: reduced, ReduceTransparency: true}})
 		scene.Advance(time.Second)
 		start := sourceBounds(t, scene, ui.RoleDialog, "新建下载")
+		chooseSource(t, scene, "查找网页内容")
 		chooseSource(t, scene, "查找附件")
 		attachmentCompletion(t, done)()
 		scene.Frame()
@@ -81,6 +96,46 @@ func TestRenderAttachmentPreviewTransition(t *testing.T) {
 	}
 }
 
+func TestRenderPageResultsReverseWithoutMovingFooter(t *testing.T) {
+	done := make(chan func(), 1)
+	v := presentation.New(previewVideoAPI{service(t, &fakeEngine{}, &fakeRepo{})}, presentation.Actions{Dispatch: func(f func()) { done <- f }})
+	v.OpenNew()
+	v.URLs = "https://example.test/course"
+	scene := ui.NewTesterWith(v.Render, 800, 560, ui.TesterOptions{Preferences: ui.Preferences{ReduceTransparency: true}})
+	scene.Advance(time.Second)
+	footer := sourceBounds(t, scene, ui.RoleButton, "开始下载")
+	chooseSource(t, scene, "查找网页内容")
+	chooseSource(t, scene, "查找视频")
+	late := attachmentCompletion(t, done)
+	scene.Advance(time.Second)
+	if !scene.HasText("正在查找视频…") {
+		t.Fatal(scene.Texts())
+	}
+	chooseSource(t, scene, "取消查找")
+	late()
+	scene.Advance(time.Second)
+	if !scene.Focused("下载链接") {
+		t.Fatal("cancel did not keep the URL editable")
+	}
+	chooseSource(t, scene, "查找网页内容")
+	chooseSource(t, scene, "查找视频")
+	attachmentCompletion(t, done)()
+	scene.Frame()
+	scene.Advance(65 * time.Millisecond)
+	scene.Frame()
+	mid := sourceBounds(t, scene, ui.RoleDialog, "新建下载")
+	scene.Key(0, ui.KeyEscape)
+	scene.Frame()
+	reversed := sourceBounds(t, scene, ui.RoleDialog, "新建下载")
+	if mid != reversed {
+		t.Fatalf("jump at reversal: %v -> %v", mid, reversed)
+	}
+	scene.Advance(time.Second)
+	if after := sourceBounds(t, scene, ui.RoleButton, "开始下载"); after != footer || !scene.Focused("下载链接") {
+		t.Fatalf("lost footer or editor focus: %v -> %v", footer, after)
+	}
+}
+
 func TestSelectingAttachmentTypesPreservesOtherChecks(t *testing.T) {
 	api := attachmentPreviewAPI{Service: service(t, &fakeEngine{}, &fakeRepo{}), result: []application.Attachment{
 		{Title: "Notes", Filename: "one.pdf", URL: "https://example.org/one.pdf", Type: "PDF", Occurrences: 1},
@@ -91,6 +146,7 @@ func TestSelectingAttachmentTypesPreservesOtherChecks(t *testing.T) {
 	v.OpenNew()
 	v.URLs = "https://example.org/lessons"
 	scene := interactionScene(v, 800, 560)
+	chooseSource(t, scene, "查找网页内容")
 	chooseSource(t, scene, "查找附件")
 	attachmentCompletion(t, done)()
 	scene.Frame()
@@ -122,6 +178,7 @@ func TestAttachmentScrollbarClearsRowTextAndDragsToLastFile(t *testing.T) {
 	v.OpenNew()
 	v.URLs = "https://example.test/releases"
 	scene := interactionScene(v, 800, 560)
+	chooseSource(t, scene, "查找网页内容")
 	chooseSource(t, scene, "查找附件")
 	attachmentCompletion(t, done)()
 	scene.Frame()
@@ -178,6 +235,7 @@ func TestAttachmentSelectionKeepsDeferredFileAndItsName(t *testing.T) {
 	v.OpenNew()
 	v.URLs = "https://example.test/course"
 	scene := interactionScene(v, 800, 560)
+	chooseSource(t, scene, "查找网页内容")
 	chooseSource(t, scene, "查找附件")
 	attachmentCompletion(t, done)()
 	scene.Frame()
@@ -205,9 +263,14 @@ func TestAttachmentToolbarFitsSupportedLanguages(t *testing.T) {
 		scene := interactionScene(v, 800, 560)
 		scene.SetLocale(locale)
 		tabs := sourceBounds(t, scene, ui.RoleRadioGroup, i18n.Text(locale, "download.type"))
-		find := sourceBounds(t, scene, ui.RoleButton, i18n.Text(locale, "attachments.find"))
+		field := sourceBounds(t, scene, ui.RoleTextField, i18n.Text(locale, "download.urls"))
+		find := sourceBounds(t, scene, ui.RoleMenuButton, i18n.Text(locale, "page.find"))
 		options := sourceBounds(t, scene, ui.RoleButton, i18n.Text(locale, "download.advanced"))
-		if tabs.X+tabs.W > find.X || find.X+find.W > options.X {
+		// The icon, full localized action name and chevron all fit without ellipsis.
+		if find.W < 110 {
+			t.Fatalf("%s lookup caption was clipped in %v", locale, find)
+		}
+		if find.Y <= tabs.Y+tabs.H || find.Y <= options.Y+options.H || find.X < field.X || find.X+find.W > field.X+field.W || find.Y+find.H > field.Y+field.H {
 			t.Fatalf("%s controls overlap: tabs %v find %v options %v", locale, tabs, find, options)
 		}
 	}

@@ -61,6 +61,11 @@ var mediaSuffix = regexp.MustCompile(`^[a-zA-Z0-9-]{1,35}$`)
 
 func videoStem(title string) string {
 	stem := strings.Trim(mediaNameChars.ReplaceAllString(title, "_"), " .")
+	ext := path.Ext(stem)
+	switch strings.ToLower(ext) {
+	case ".mp4", ".m4v", ".mov", ".webm", ".ogv", ".ogg", ".m4a", ".mpd", ".m3u8":
+		stem = strings.TrimRight(strings.TrimSuffix(stem, ext), " .")
+	}
 	if len(stem) > 160 {
 		stem = stem[:160]
 		for !utf8.ValidString(stem) {

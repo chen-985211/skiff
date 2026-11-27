@@ -1,6 +1,7 @@
 {
-  "video.filesButton": "Files",
-  "video.videoButton": "Videos",
+  "page.find": "Find on page",
+  "page.findingFiles": "Finding attachments…",
+  "page.findingVideos": "Finding videos…",
   "video.find": "Find videos",
   "video.list": "Page videos",
   "video.quality": "Quality",

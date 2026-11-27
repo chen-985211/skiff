@@ -1,6 +1,7 @@
 {
-  "video.filesButton": "尋找附件",
-  "video.videoButton": "尋找影片",
+  "page.find": "尋找網頁內容",
+  "page.findingFiles": "正在尋找附件…",
+  "page.findingVideos": "正在尋找影片…",
   "video.find": "尋找影片",
   "video.list": "網頁影片",
   "video.quality": "畫質",

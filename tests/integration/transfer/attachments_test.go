@@ -78,6 +78,7 @@ func TestWebAttachmentPDFSelectionAcceptance(t *testing.T) {
 	}
 	click("下载链接")
 	scene.Type(server.URL + "/course")
+	click("查找网页内容")
 	click("查找附件")
 	receive()
 	if !scene.HasText("已在队列") || !scene.HasText("第二讲") || !scene.HasText("two.pdf") {

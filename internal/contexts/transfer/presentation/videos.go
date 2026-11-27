@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
 	"skiff/internal/contexts/transfer/application"
-	"skiff/internal/contexts/transfer/presentation/i18n"
 	"slices"
 	"strings"
 )
@@ -61,16 +60,6 @@ func (v *View) videoPreview(c *ui.Context, p palette) {
 		ui.Text(c, tr(c, "video.empty")).Transition(pageFade).FontSize(13).TextColor(p.muted).FillWidth()
 		return
 	}
-	selected := 0
-	for _, on := range a.selected {
-		if on {
-			selected++
-		}
-	}
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
-		ui.Text(c, tr(c, "video.list")).FontSize(14).FontWeight(630)
-		ui.Text(c, trf(c, "attachments.count", i18n.Args{"selected": selected, "total": len(a.videos)})).FontSize(12).TextColor(p.muted).ContentTransition(numberChange)
-	})
 	ui.Scroll(c.Key("video-list")).Height(float32(min(2, len(a.videos))) * 88).FillWidth().Label(tr(c, "video.list")).ScrollbarStyle(settingsScrollbar(c, p)).Children(func() {
 		ui.Column(c).FillWidth().Padding(0, settingsScrollGutter, 0, 0).Children(func() {
 			for i := range a.videos {

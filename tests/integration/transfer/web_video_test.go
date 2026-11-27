@@ -115,6 +115,8 @@ func TestWebVideoSelectionAcceptance(t *testing.T) {
 	scene.Type(server.URL + "/course")
 	scene.Frame()
 	captureVideoStep(t, scene, "01-paste")
+	click("查找网页内容")
+	captureVideoStep(t, scene, "01-find-menu")
 	click("查找视频")
 	receive()
 	if !scene.HasText("01:15") || !scene.HasText("08:12") {

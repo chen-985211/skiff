@@ -63,12 +63,32 @@ func (v *View) newDialog(c *ui.Context, p palette, anchor ui.Rect, reveal float3
 		ink := form.AnimateTo("editor-ink", amount(v.advanced), colorFade)
 		btInk := form.AnimateTo("bt-source-ink", amount(v.bt.tab == 1), colorFade)
 		form.Children(func() {
-			toggle := v.composeTools(c, p, width-2*formInsetX, ink, btInk, v.Busy || fields < .5)
+			preview := v.attachments.open && v.bt.tab == 0 && !v.advanced
+			header := ui.Box(c.Key("source-header")).FillWidth().Height(formHeaderHeight)
+			phase := header.AnimateTo("results", amount(preview), colorFade)
+			var toggle ui.Element
+			header.Children(func() {
+				if !preview || phase < 1 {
+					ui.Box(c.Key("source-navigation")).Transition(pageFade).Absolute().Left(0).Right(0).Top(0).Bottom(0).
+						Opacity(editorOpacity(1 - phase)).IgnoreInput(preview).AccessHidden(preview).Children(func() {
+						toggle = v.composeTools(c, p, width-2*formInsetX, ink, btInk, v.Busy || fields < .5)
+					})
+				}
+				if preview || phase > 0 {
+					v.resultsHeader(c, p, phase, preview)
+				}
+			})
+			if !shown && preview && !back.Clicked() && !v.Busy {
+				shown = true
+				v.backToPageLink()
+				c.Invalidate()
+			}
 			back.Background(p.canvas.Alpha(.18 * advanced * reveal))
 			v.composeFields(c, p, width-2*formInsetX, advanced, ink, btInk)
-			if toggle.Clicked() {
+			if !preview && toggle.Clicked() {
 				v.advanced = !v.advanced
-				v.focusLinks = !v.advanced
+				v.focusLinks = !v.advanced && !v.attachments.open
+				v.attachments.focusBack = !v.advanced && v.attachments.open
 				if v.advanced {
 					toggle.Focus()
 				}
@@ -77,7 +97,11 @@ func (v *View) newDialog(c *ui.Context, p palette, anchor ui.Rect, reveal float3
 			if !shown && v.advanced && !back.Clicked() && !v.Busy {
 				shown = true
 				v.advanced = false
-				toggle.Focus()
+				if v.attachments.open {
+					v.attachments.focusBack = true
+				} else {
+					toggle.Focus()
+				}
 				c.Invalidate()
 			}
 		})
@@ -139,7 +163,6 @@ func (v *View) composeTools(c *ui.Context, p palette, width, ink, btInk float32,
 				ui.Text(c, trf(c, "download.lines", i18n.Args{"count": count})).Transition(pageFade).Absolute().Right(0).Top(8).
 					Opacity(editorOpacity(1-ink) * editorOpacity(1-btInk)).AccessHidden(v.advanced || v.bt.tab == 1).IgnoreInput(true).FontSize(11).TextColor(p.muted).ContentTransition(numberChange)
 			}
-			v.attachmentTool(c, ink, btInk, disabled)
 		})
 		tools := ui.Box(c.Key("source-tools")).Width(composeToolWidth).FillHeight()
 		tools.Children(func() {
@@ -275,10 +298,22 @@ func (v *View) downloadFooter(c *ui.Context, p palette, width float32) {
 }
 
 func (v *View) linkInput(c *ui.Context, p palette) {
-	links := ui.TextAreaBase(c, &v.URLs).Transition(controlMotion).FillWidth().Lines(2, 7).MinHeight(sourceMinHeight).Padding(12, 14).FontSize(13).FixedLineHeight(20).
+	box := ui.Box(c.Key("url-entry")).FillWidth()
+	eligible := v.API != nil && application.IsAttachmentPageURL(v.URLs)
+	toolbar := box.AnimateTo("page-action", amount(eligible), colorFade)
+	box.Children(func() {
+		v.linkText(c, p, toolbar)
+		if eligible || toolbar > 0 {
+			v.pageLookupAction(c, p, toolbar, eligible)
+		}
+	})
+}
+
+func (v *View) linkText(c *ui.Context, p palette, toolbar float32) {
+	links := ui.TextAreaBase(c, &v.URLs).Transition(controlMotion).FillWidth().Lines(2, 7).MinHeight(sourceMinHeight).Padding(12, 14, 12+32*toolbar, 14).FontSize(13).FixedLineHeight(20).
 		Radius(cornerField).Label(tr(c, "download.urls")).Placeholder(tr(c, "download.paste")).PlaceholderColor(p.muted).
 		Description(tr(c, "download.protocols")).Disabled(v.Busy)
-	if v.focusLinks && !v.advanced && v.bt.tab == 0 {
+	if v.focusLinks && !v.advanced && !v.attachments.open && v.bt.tab == 0 {
 		links.Focus()
 		v.focusLinks = false
 	}

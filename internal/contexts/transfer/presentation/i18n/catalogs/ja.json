@@ -1,6 +1,7 @@
 {
-  "video.filesButton": "添付検索",
-  "video.videoButton": "動画検索",
+  "page.find": "ページ内を検索",
+  "page.findingFiles": "添付ファイルを検索中…",
+  "page.findingVideos": "動画を検索中…",
   "video.find": "動画を探す",
   "video.list": "ページの動画",
   "video.quality": "画質",
