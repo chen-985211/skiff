@@ -76,3 +76,28 @@ func TestRenderTaskCardCornerSizes(t *testing.T) {
 		}
 	}
 }
+
+func TestRenderTaskDetailBackButtonHasSmallRoundedCorners(t *testing.T) {
+	v := presentation.New(nil, presentation.Actions{})
+	v.Ready = true
+	v.Snapshot.Preferences.StaticBackground = true
+	v.Snapshot.Tasks = []application.TaskDTO{{ID: "one", Name: "file.zip", Status: "paused"}}
+	scene := ui.NewTesterWith(v.Render, 1020, 680, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	chooseSource(t, scene, "查看详情 file.zip")
+	back := sourceBounds(t, scene, ui.RoleButton, "返回任务列表")
+	for _, hovered := range []bool{false, true} {
+		if hovered {
+			scene.Move(back.X+back.W/2, back.Y+back.H/2)
+		} else {
+			scene.Move(2, 2)
+		}
+		scene.Advance(time.Second)
+		frame := scene.Image()
+		x, y := int(back.X), int(back.Y)
+		fill := frame.RGBAAt(int(back.X+back.W/2), y+2)
+		// Both edges reach the face close to the corner, while the tip stays rounded.
+		if frame.RGBAAt(x+7, y+1) != fill || frame.RGBAAt(x+1, y+7) != fill || frame.RGBAAt(x, y) == fill {
+			t.Errorf("hovered=%t: back button should have straight sides with a small rounded corner", hovered)
+		}
+	}
+}

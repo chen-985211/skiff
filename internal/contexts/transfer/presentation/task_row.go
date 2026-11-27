@@ -319,7 +319,7 @@ func (v *View) taskDetail(c *ui.Context, p palette, t application.TaskDTO, colum
 				if t.Status != "complete" {
 					v.speedSelector(c, p, t.ID, t.DownloadLimit)
 				}
-				if secondaryAction(c, tr(c, "common.back")).Label(tr(c, "task.backToQueue")).Clicked() {
+				if secondaryAction(c, tr(c, "common.back")).Radius(cornerInline).Label(tr(c, "task.backToQueue")).Clicked() {
 					v.detailID = ""
 					c.Invalidate()
 				}
