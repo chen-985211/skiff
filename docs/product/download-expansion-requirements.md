@@ -1,6 +1,6 @@
 # Skiff 下载功能扩展需求
 
-以下五项按建议开发顺序排列，均为待开发需求。前两项补全桌面端的 HTTP/HTTPS 下载流程。后三项作为独立扩展，先支持浏览器发送任务，再支持网页视频和跨设备下载。下载引擎继续独立分发。已实现的能力见[普通文件下载目标](file-download-goals.md)。
+以下五项按开发优先级排列。第 1 项已实现，第 2 至 5 项待开发。前两项补全桌面端的 HTTP/HTTPS 下载流程。后三项作为独立扩展，先支持浏览器发送任务，再支持网页视频和跨设备下载。下载引擎继续独立分发。基础能力见[普通文件下载目标](file-download-goals.md)。
 
 ## 1. 网页附件批量下载
 
@@ -8,6 +8,8 @@
 - **竞品做法**　DownThemAll 列出页面链接，支持按类型筛选，或只收集页面选区里的链接。JDownloader 可通过站点规则从特定详情页继续提取文件地址。[DownThemAll 功能说明](https://addons.mozilla.org/en-US/firefox/addon/downthemall/) · [JDownloader 链接收集说明](https://support.jdownloader.org/en/knowledgebase/article/collect-and-download-links-from-unsupported-websites)
 - **Skiff 可以怎么改**　在「新建下载」中粘贴公开网页后，可选择「查找附件」。首版识别页面上直接链接的 HTTP/HTTPS 文件，同时显示链接文字和文件名，让用户能认出每份讲义。支持按类型勾选、标记已有任务，并把选中的文件交给现有批量队列。若页面只提供详情页，提示用户打开详情页再查找。
 - **验收场景**　一页含 PDF、ZIP 和重复链接，其中一份 PDF 已在队列。用户选择全部 PDF 后，每份新讲义只入队一次，结果显示新增和重复数量，ZIP 不入队。
+
+桌面入口为「新建下载 → 链接」。粘贴一个公开网页地址，点「查找附件 → 按类型勾选 → PDF」，确认保存目录后点「开始下载」。验收样例包含三份讲义，一份已在队列，另一份在网页出现两次。预期结果为新增 2 项、重复 2 项，ZIP 请求数为 0。[可复跑的验收测试](../../tests/integration/transfer/attachments_test.go)
 
 ## 2. 断网自动恢复下载
 

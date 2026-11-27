@@ -25,6 +25,10 @@ const (
 
 // Application and adapter errors exposed by the transfer use cases.
 const (
+	ErrAttachmentPageURL          ErrorCode = "ATTACHMENT_PAGE_URL_INVALID"
+	ErrAttachmentPageRead         ErrorCode = "ATTACHMENT_PAGE_READ_FAILED"
+	ErrAttachmentPageType         ErrorCode = "ATTACHMENT_PAGE_NOT_HTML"
+	ErrAttachmentPageSize         ErrorCode = "ATTACHMENT_PAGE_TOO_LARGE"
 	ErrInvalidMirrors             ErrorCode = "INVALID_MIRRORS"
 	ErrTorrentNotFound            ErrorCode = "TORRENT_NOT_FOUND"
 	ErrVerifyUnsupported          ErrorCode = "VERIFY_UNSUPPORTED"
@@ -153,7 +157,7 @@ func IsExpected(code ErrorCode) bool {
 		ErrTorrentDestinationType, ErrTorrentDestinationConflict, ErrTorrentMoveConflict, ErrTorrentSourceEmpty, ErrTorrentSourceChanged,
 		ErrTorrentDestinationChanged, ErrTorrentFileMissing, ErrTorrentFileMismatch, ErrTorrentFileChanged, ErrTorrentHashChanged,
 		ErrTorrentName, ErrTorrentPath, ErrTorrentFileList, ErrTorrentPieces,
-		ErrEmptySubscription:
+		ErrEmptySubscription, ErrAttachmentPageURL, ErrAttachmentPageType, ErrAttachmentPageSize:
 		return true
 	default:
 		return false

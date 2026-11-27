@@ -6,6 +6,10 @@ import (
 )
 
 var transferErrorMessages = map[application.ErrorCode]string{
+	application.ErrAttachmentPageURL:          "error.attachmentPageURL",
+	application.ErrAttachmentPageRead:         "error.attachmentPageRead",
+	application.ErrAttachmentPageType:         "error.attachmentPageType",
+	application.ErrAttachmentPageSize:         "error.attachmentPageSize",
 	application.ErrInvalidHeaders:             "error.invalidHeaders",
 	application.ErrManagedHeader:              "error.managedHeader",
 	application.ErrUnknownProxyMode:           "error.unknownProxyMode",

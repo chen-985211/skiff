@@ -6,7 +6,7 @@ import (
 	"skiff/internal/contexts/transfer/application"
 )
 
-// ObservedTransfer records diagnostics for manual and scheduled subscription refreshes.
+// ObservedTransfer records diagnostics at the desktop service boundary.
 type ObservedTransfer struct {
 	*application.Service
 	logger *Logger
@@ -23,6 +23,15 @@ func (s *ObservedTransfer) RefreshBTSubscriptions(ctx context.Context, force boo
 		s.logger.TransferFailure(op, err)
 	}
 	return err
+}
+
+func (s *ObservedTransfer) FindAttachments(ctx context.Context, source string, network application.NetworkSettings) ([]application.Attachment, error) {
+	op := s.logger.Start("transfer.attachments", "find")
+	files, err := s.Service.FindAttachments(ctx, source, network)
+	if ctx.Err() == nil {
+		s.logger.TransferFailure(op, err)
+	}
+	return files, err
 }
 
 func (l *Logger) TransferFailure(op Operation, err error) {

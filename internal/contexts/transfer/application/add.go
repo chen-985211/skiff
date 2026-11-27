@@ -44,6 +44,14 @@ type AddOptions struct {
 }
 
 func (s *Service) AddWithOptions(ctx context.Context, text, directory string, opts AddOptions) (BatchResult, error) {
+	return s.addWithNames(ctx, text, directory, opts, nil)
+}
+
+func validOutputName(name string) bool {
+	return filepath.IsLocal(name) && filepath.Base(name) == name && name != "." && !strings.ContainsAny(name, `<>:"/\|?*`+"\x00\r\n")
+}
+
+func (s *Service) addWithNames(ctx context.Context, text, directory string, opts AddOptions, filenames map[string]string) (BatchResult, error) {
 	if request, ok, err := ImportCurl(text); ok {
 		if err != nil {
 			return BatchResult{}, err
@@ -60,7 +68,7 @@ func (s *Service) AddWithOptions(ctx context.Context, text, directory string, op
 		return BatchResult{}, err
 	}
 	name := strings.TrimSpace(opts.OutputName)
-	if name != "" && (len(batch.Sources) != 1 || len(batch.Remaining) > 0 || !filepath.IsLocal(name) || filepath.Base(name) != name || name == "." || strings.ContainsAny(name, `<>:"/\|?*`+"\x00\r\n")) {
+	if name != "" && (len(batch.Sources) != 1 || len(batch.Remaining) > 0 || !validOutputName(name)) {
 		return BatchResult{}, ErrInvalidOutputName
 	}
 	directory = filepath.Clean(strings.TrimSpace(directory))
@@ -84,12 +92,7 @@ func (s *Service) AddWithOptions(ctx context.Context, text, directory string, op
 	}
 	s.mu.Lock()
 	disk := s.preferences.Disk
-	network := opts.Network
-	if network.Mode == "" {
-		network = s.preferences.Network
-	} else if network.DNS == "" {
-		network.DNS = s.preferences.Network.DNS
-	}
+	network := s.effectiveNetwork(opts.Network)
 	s.mu.Unlock()
 	if err := network.Validate(); err != nil {
 		return BatchResult{}, err
@@ -116,7 +119,7 @@ func (s *Service) AddWithOptions(ctx context.Context, text, directory string, op
 	pending := make(map[string]bool)
 	for _, task := range s.tasks {
 		r := task.Record()
-		if r.Status != domain.Complete && r.Status != domain.Failed && filepath.Clean(r.Directory) == directory {
+		if queuedInDirectory(r.Status, r.Directory, directory) {
 			pending[r.URL] = true
 		}
 	}
@@ -136,6 +139,8 @@ func (s *Service) AddWithOptions(ctx context.Context, text, directory string, op
 		pending[task.Record().URL] = true
 		if name != "" {
 			task.SetOutputName(name)
+		} else if hint := filenames[source]; hint != "" {
+			task.SetOutputName(hint)
 		}
 		name := task.Record().OutputName
 		if name == "" {

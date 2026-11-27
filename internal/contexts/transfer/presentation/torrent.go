@@ -60,6 +60,7 @@ func (v *View) sourceTabs(c *ui.Context, p palette, ink float32) {
 			item := nav.Segment(i).Transition(controlMotion).Size(62, 28).FocusRing(true).Disabled(v.Busy).Label(label)
 			item.Children(func() { ui.Text(c, label).SingleLine().FontSize(12).FontWeight(560) })
 			if item.Changed() {
+				v.attachments.cancelLookup()
 				b.stopLookup()
 				v.FormError = nil
 				c.Invalidate()

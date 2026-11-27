@@ -9,6 +9,8 @@ import (
 )
 
 type API interface {
+	FindAttachments(context.Context, string, application.NetworkSettings) ([]application.Attachment, error)
+	AddAttachments(context.Context, []application.Attachment, string, int, application.NetworkSettings) (application.BatchResult, error)
 	RetryFTP(context.Context, string, string, string) error
 	SetConcurrency(context.Context, int) error
 	SetDownloadLimit(context.Context, string, int64) error
@@ -36,6 +38,7 @@ type Actions struct {
 	Reveal         func(string) error
 }
 type View struct {
+	attachments                                    attachmentDraft
 	btNetwork                                      btNetworkPanel
 	btInfo                                         btInspector
 	bt                                             torrentDraft
@@ -121,6 +124,7 @@ func (v *View) Render(c *ui.Context) {
 	defer v.forgetHiddenTransfers()
 	if !v.DialogOpen {
 		v.bt.stopLookup()
+		v.attachments.cancelLookup()
 	}
 	stage := ui.Row(c).Fill().AlignItems(ui.Stretch)
 	mode := v.selectedTheme()

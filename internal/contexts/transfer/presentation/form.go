@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"skiff/internal/contexts/transfer/application"
 	"skiff/internal/contexts/transfer/presentation/i18n"
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -138,12 +139,15 @@ func (v *View) composeTools(c *ui.Context, p palette, width, ink, btInk float32,
 				ui.Text(c, trf(c, "download.lines", i18n.Args{"count": count})).Transition(pageFade).Absolute().Right(0).Top(8).
 					Opacity(editorOpacity(1-ink) * editorOpacity(1-btInk)).AccessHidden(v.advanced || v.bt.tab == 1).IgnoreInput(true).FontSize(11).TextColor(p.muted).ContentTransition(numberChange)
 			}
+			v.attachmentTool(c, ink, btInk, disabled)
 		})
 		tools := ui.Box(c.Key("source-tools")).Width(composeToolWidth).FillHeight()
 		tools.Children(func() {
 			link := ui.Box(c.Key("link-tools")).Absolute().Right(0).Top(0).Bottom(0).
 				Opacity(editorOpacity(1 - btInk)).IgnoreInput(v.bt.tab == 1).AccessHidden(v.bt.tab == 1)
-			link.Children(func() { toggle = v.advancedToggle(c, p, actionWidth, ink, disabled) })
+			link.Children(func() {
+				toggle = v.advancedToggle(c, p, actionWidth, ink, disabled || !v.advanced && (v.attachments.open || v.attachments.cancel != nil))
+			})
 			if v.bt.tab == 1 || btInk > 0 {
 				bt := ui.Box(c.Key("bt-tools")).Absolute().Right(0).Top(0).Bottom(0).
 					Opacity(editorOpacity(btInk)).IgnoreInput(v.bt.tab != 1).AccessHidden(v.bt.tab != 1)
@@ -264,12 +268,13 @@ func (v *View) downloadFooter(c *ui.Context, p palette, width float32) {
 			caption = tr(c, "bt.cancelFetch")
 		}
 	}
-	if primaryAction(c, caption, "download", v.Busy).Width(width).Shrink(0).FocusRing(true).Clicked() {
+	unselected := v.bt.tab == 0 && v.attachments.open && !slices.Contains(v.attachments.selected, true)
+	if primaryAction(c, caption, "download", v.Busy || v.attachments.cancel != nil || unselected).Width(width).Shrink(0).FocusRing(true).Clicked() {
 		v.submit()
 	}
 }
 
-func (v *View) linkEditor(c *ui.Context, p palette) {
+func (v *View) linkInput(c *ui.Context, p palette) {
 	links := ui.TextAreaBase(c, &v.URLs).Transition(controlMotion).FillWidth().Lines(2, 7).MinHeight(sourceMinHeight).Padding(12, 14).FontSize(13).FixedLineHeight(20).
 		Radius(cornerField).Label(tr(c, "download.urls")).Placeholder(tr(c, "download.paste")).PlaceholderColor(p.muted).
 		Description(tr(c, "download.protocols")).Disabled(v.Busy)
@@ -279,6 +284,7 @@ func (v *View) linkEditor(c *ui.Context, p palette) {
 	}
 	styleSourceField(c, links, p)
 	if links.Changed() {
+		v.attachments.cancelLookup()
 		v.FormError = nil
 		if v.importedURL != "" && v.URLs != v.importedURL {
 			v.fields = nil

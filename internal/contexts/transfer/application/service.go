@@ -112,6 +112,7 @@ type Snapshot struct {
 // Service is the single serialized entry point for download intent and progress.
 // Call it from workers, never from the UI thread.
 type Service struct {
+	readAttachments    AttachmentReader
 	subscriptions      map[string]BTSubscription
 	subscriptionMu     sync.Mutex
 	concurrencyPending bool
@@ -126,8 +127,14 @@ type Service struct {
 	lastSave           time.Time
 }
 
-func New(engine Engine, repo Repository, directory string, nextID func() string) *Service {
-	return &Service{engine: engine, repo: repo, directory: directory, nextID: nextID}
+type ServiceOption func(*Service)
+
+func New(engine Engine, repo Repository, directory string, nextID func() string, options ...ServiceOption) *Service {
+	s := &Service{engine: engine, repo: repo, directory: directory, nextID: nextID}
+	for _, option := range options {
+		option(s)
+	}
+	return s
 }
 func transferSpec(r domain.Record, paused bool) TransferSpec {
 	name := r.OutputName

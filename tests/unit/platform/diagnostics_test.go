@@ -72,3 +72,12 @@ func TestTransferDiagnosticUsesOnlyTheCodeOfAWrappedFailure(t *testing.T) {
 		t.Fatalf("wrapped cause leaked or changed the diagnostic code: %s", output.String())
 	}
 }
+
+func TestAttachmentLookupFailureLogsCodeWithoutPageAddress(t *testing.T) {
+	var out bytes.Buffer
+	api := diagnostics.New(&out).ObserveTransfer(application.New(nil, nil, t.TempDir(), nil))
+	_, err := api.FindAttachments(t.Context(), "ftp://example.test/private-page", application.NetworkSettings{})
+	if !errors.Is(err, application.ErrAttachmentPageURL) || !strings.Contains(out.String(), string(application.ErrAttachmentPageURL)) || strings.Contains(out.String(), "private-page") {
+		t.Fatalf("unexpected attachment diagnostic: %v %s", err, out.String())
+	}
+}

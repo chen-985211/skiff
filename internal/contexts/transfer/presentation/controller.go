@@ -51,15 +51,30 @@ func (v *View) submit() {
 			return
 		}
 	}
-	v.Busy = true
-	v.FormError = nil
 	text, dir := v.URLs, v.Directory
 	opts := application.AddOptions{ConnectionLimit: limit, Network: network, Mirrors: v.mirrorText, Headers: v.headerBlock(), OutputName: v.outputName}
+	fromPage := v.attachments.open
+	api := v.API
+	var files []application.Attachment
+	if fromPage {
+		files = v.attachments.selectedFiles()
+		if len(files) == 0 {
+			return
+		}
+	}
+	v.Busy = true
+	v.FormError = nil
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		result, err := v.API.AddWithOptions(ctx, text, dir, opts)
-		snap := v.API.Snapshot()
+		var result application.BatchResult
+		var err error
+		if fromPage {
+			result, err = api.AddAttachments(ctx, files, dir, limit, network)
+		} else {
+			result, err = api.AddWithOptions(ctx, text, dir, opts)
+		}
+		snap := api.Snapshot()
 		v.dispatch(func() {
 			v.Busy = false
 			v.Snapshot = snap
@@ -70,7 +85,14 @@ func (v *View) submit() {
 				v.FormError = err
 				return
 			}
-			v.URLs = strings.Join(result.Remaining, "\n")
+			if fromPage && len(result.Remaining) > 0 {
+				v.attachments.selectRemaining(result.Remaining)
+			} else {
+				v.URLs = strings.Join(result.Remaining, "\n")
+			}
+			if len(result.Remaining) == 0 {
+				v.attachments = attachmentDraft{lookup: v.attachments.lookup}
+			}
 			v.selectCategory("all")
 			v.Query = ""
 			summary := copyError("batch.summary", i18n.Args{"added": result.Added, "duplicates": result.Duplicates, "invalid": result.Invalid})
@@ -100,7 +122,7 @@ func (v *View) submit() {
 				v.importedURL = ""
 				v.mirrorText = ""
 				v.taskNetwork = application.NetworkSettings{}
-				if result.Added+result.Duplicates > 1 || result.Duplicates > 0 {
+				if fromPage || result.Added+result.Duplicates > 1 || result.Duplicates > 0 {
 					v.batchNotice = summary
 				}
 			}

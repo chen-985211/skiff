@@ -188,7 +188,7 @@ func Run(logger *diagnostics.Logger) error {
 				}
 			}
 			if err == nil {
-				service = application.New(process.Client, repo, defaultDirectory, newID)
+				service = application.New(process.Client, repo, defaultDirectory, newID, application.WithAttachmentReader(aria2.ReadAttachments))
 				err = service.Open(ctx)
 				if err != nil {
 					// Quit must never flush a partially restored queue.
