@@ -19,7 +19,10 @@ const longSubtitle = "Português do Brasil · Audiodescrição"
 func (videoControlsAPI) FindVideos(context.Context, string, application.NetworkSettings) ([]application.PageVideo, error) {
 	formats := []application.VideoFormat{{URL: "https://example.test/film.mp4", Extension: "mp4"}, {URL: "https://example.test/film.webm", Extension: "webm"}}
 	subs := []application.VideoSubtitle{{Label: longSubtitle, Language: "pt-BR", URL: "https://example.test/sub.vtt", Extension: "vtt"}}
-	return []application.PageVideo{{Title: "Trailer", Poster: image.NewRGBA(image.Rect(0, 0, 64, 36)), Formats: formats, Subtitles: subs, Duration: 71}, {Title: "sintel-short.mp4", Target: true, Formats: formats, Subtitles: subs}}, nil
+	return []application.PageVideo{
+		{Title: "Trailer", Poster: image.NewRGBA(image.Rect(0, 0, 64, 36)), Formats: formats[:1], Subtitles: subs, Duration: 71},
+		{Title: "sintel-short.mp4", Target: true, Formats: formats, Subtitles: subs},
+	}, nil
 }
 
 func TestVideoSelectorsAlignWithHeadingAndKeepColumnsWhenValueChanges(t *testing.T) {
@@ -42,11 +45,21 @@ func TestVideoSelectorsAlignWithHeadingAndKeepColumnsWhenValueChanges(t *testing
 		}
 		format := sourceBounds(t, s, ui.RoleMenuButton, "格式")
 		caption := sourceBounds(t, s, ui.RoleMenuButton, "字幕")
-		if format.X != title.X || format.Y != caption.Y || format.H != caption.H || math.Abs(float64(format.W-caption.W)) > 1 || caption.X-format.X-format.W < 8 {
+		gap := caption.X - (format.X + format.W)
+		if math.Abs(float64(format.X-title.X)) > 1 || format.Y != caption.Y || format.H != caption.H || format.H > 34 || gap < 0 || gap > 2 {
 			t.Errorf("heading %v, format %v, subtitles %v", title, format, caption)
+		}
+		for value, button := range map[string]ui.Rect{"MP4": format, "不保存字幕": caption} {
+			text, ok := s.Find(value)
+			if !ok || math.Abs(float64((text.Y+text.H/2)-(button.Y+button.H/2))) > 2 {
+				t.Errorf("expected %q centered on a single line in %v, got %v", value, button, text)
+			}
 		}
 		chooseSource(t, s, "字幕")
 		chooseSource(t, s, longSubtitle)
+		if n, ok := s.AccessByRole(ui.RoleMenuButton, "字幕"); !ok || n.Value != longSubtitle {
+			t.Errorf("missing full subtitle value on menu button: %q", n.Value)
+		}
 		if after := sourceBounds(t, s, ui.RoleMenuButton, "字幕"); after != caption {
 			t.Errorf("subtitle changed field bounds: %v -> %v", caption, after)
 		}
@@ -58,24 +71,52 @@ func TestVideoSelectorsAlignWithHeadingAndKeepColumnsWhenValueChanges(t *testing
 		if !ok || !n.Checked {
 			t.Fatal("selected full subtitle not readable in keyboard menu")
 		}
+		s.Key(0, ui.KeyEscape)
+		chooseSource(t, s, "Trailer")
+		first := sourceBounds(t, s, ui.RoleMenuButton, "字幕")
+		if first.X != caption.X {
+			t.Errorf("videos with different format lists have different subtitle columns: %v and %v", first.X, caption.X)
+		}
 	}
 }
 
-func TestRenderDropdownRestingFaceStaysCloseToOpaquePanel(t *testing.T) {
+func TestRenderAttachmentDropdownsStandOutAgainstSheet(t *testing.T) {
 	for _, dark := range []bool{false, true} {
-		v := presentation.New(nil, presentation.Actions{})
-		v.Ready = true
-		s := ui.NewTesterWith(v.Render, 900, 600, ui.TesterOptions{Dark: dark, Preferences: ui.Preferences{ReduceMotion: true, ReduceTransparency: true}})
-		chooseSource(t, s, "设置")
-		s.Move(2, 2)
-		s.Advance(time.Second)
-		r := sourceBounds(t, s, ui.RoleMenuButton, "全局限速 · 不限速")
-		im := s.Image()
-		x := int(r.X + r.W/2)
-		inside := im.RGBAAt(x, int(r.Y+4))
-		outside := im.RGBAAt(x, int(r.Y-3))
-		if diff := math.Abs(float64(inside.R) - float64(outside.R)); diff > 10 {
-			t.Errorf("dark=%t face %v, surrounding panel %v, contrast %.0f", dark, inside, outside, diff)
+		for _, opaque := range []bool{false, true} {
+			api := attachmentPreviewAPI{Service: service(t, &fakeEngine{}, &fakeRepo{}), result: []application.Attachment{
+				{Title: "Notes", Filename: "notes.pdf", URL: "https://example.test/notes.pdf", Type: "PDF"},
+			}}
+			done := make(chan func(), 1)
+			v := presentation.New(api, presentation.Actions{Dispatch: func(f func()) { done <- f }})
+			v.Snapshot = api.Snapshot()
+			v.Snapshot.Preferences.StaticBackground = true
+			v.Snapshot.Preferences.RecentDirectories[0] = v.Snapshot.Directory
+			v.OpenNew()
+			v.URLs = "https://example.test/course"
+			s := ui.NewTesterWith(v.Render, 900, 600, ui.TesterOptions{Dark: dark, Preferences: ui.Preferences{ReduceMotion: true, ReduceTransparency: opaque}})
+			chooseSource(t, s, "查找网页内容")
+			chooseSource(t, s, "查找附件")
+			attachmentCompletion(t, done)()
+			s.Move(2, 2)
+			s.Advance(time.Second)
+			for _, name := range []string{"按类型勾选", "选择保存目录"} {
+				r := sourceBounds(t, s, ui.RoleMenuButton, name)
+				im := s.Image()
+				x := int(r.X + r.W/2)
+				face := im.RGBAAt(x, int(r.Y+5))
+				sheet := im.RGBAAt(x, int(r.Y-3))
+				if int(sheet.G)-int(face.G) < 15 || int(face.B)-int(face.R) < 16 {
+					t.Errorf("%s dark=%t opaque=%t: face %v washes into sheet %v", name, dark, opaque, face, sheet)
+				}
+			}
+			chooseSource(t, s, "按类型勾选")
+			item := sourceBounds(t, s, ui.RoleMenuItemCheckBox, "PDF")
+			s.Move(2, 2)
+			s.Advance(time.Second)
+			fill := s.Image().RGBAAt(int(item.X+item.W-12), int(item.Y+item.H/2))
+			if int(fill.B)-int(fill.R) < 12 {
+				t.Errorf("menu lost its tint in dark=%t opaque=%t: %v", dark, opaque, fill)
+			}
 		}
 	}
 }

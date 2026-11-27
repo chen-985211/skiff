@@ -2,10 +2,12 @@ package presentation
 
 import (
 	"fmt"
-	"github.com/egoist/mygo/ui"
-	"skiff/internal/contexts/transfer/application"
 	"slices"
 	"strings"
+
+	"github.com/egoist/mygo/ui"
+
+	"skiff/internal/contexts/transfer/application"
 )
 
 type videoRow struct {
@@ -62,7 +64,7 @@ const (
 	videoCheckGap      = 16
 	videoTitleInset    = videoCheckInset + 16 + videoCheckGap
 	videoHeadingHeight = 40
-	videoOptionsHeight = 52
+	videoOptionsHeight = dropdownHeight + 4
 	videoRowPadding    = 4
 	videoRowHeight     = videoHeadingHeight + videoOptionsHeight + 2*videoRowPadding
 )
@@ -105,8 +107,11 @@ func (v *View) videoResult(c *ui.Context, p palette, row *videoRow, selected *bo
 			}
 		})
 		if open > 0 || *selected {
-			ui.Row(c.Key("video-options")).Transition(pageFade).Height(videoOptionsHeight*open).Opacity(open).Clip().FillWidth().Padding(0, 0, 0, videoTitleInset).Gap(12).
-				IgnoreInput(!*selected).AccessHidden(!*selected).Children(func() { v.videoOptions(c, p, row) })
+			ui.Row(c.Key("video-options")).Transition(pageFade).Height(videoOptionsHeight*open).Opacity(open).Clip().FillWidth().Padding(0, 0, 0, videoTitleInset).
+				IgnoreInput(!*selected).AccessHidden(!*selected).Children(func() {
+				bar := ui.Row(c).Height(dropdownHeight).MinWidth(0).AlignItems(ui.Center).Clip()
+				dropdownSurface(c, bar, p).Children(func() { v.videoOptions(c, p, row) })
+			})
 		}
 	})
 }
@@ -120,22 +125,26 @@ func (v *View) videoOptions(c *ui.Context, p palette, row *videoRow) {
 			break
 		}
 	}
-	videoOption(c.Key("quality"), p, tr(c, formatLabel), qualityText(c, item.Formats[row.format]), v.Busy, func(m *ui.Menu) {
+	// Reserve the same columns for every video, including localized audio-only and subtitle choices.
+	formatWidth := max(86, groupedDropdownWidth(c, tr(c, "video.audio"), false))
+	dropdownControl(c.Key("quality"), p, tr(c, formatLabel), qualityText(c, item.Formats[row.format]), v.Busy, groupedSelect, func(m *ui.Menu) {
 		for j, f := range item.Formats {
 			if m.Item(qualityText(c, f)).Checked(j == row.format).Chosen() {
 				row.format = j
 			}
 		}
-	})
+	}).Width(formatWidth).MinWidth(0)
 	if len(item.Subtitles) == 0 {
 		return
 	}
-	caption := tr(c, "video.noSubtitle")
+	ui.Box(c).Size(1, 16).Shrink(0).Background(p.muted.Alpha(.32)).IgnoreInput(true).AccessHidden(true)
+	off := tr(c, "video.noSubtitle")
+	caption := off
 	if row.subtitle >= 0 {
 		caption = item.Subtitles[row.subtitle].Label
 	}
-	videoOption(c.Key("subtitles"), p, tr(c, "video.subtitles"), caption, v.Busy, func(m *ui.Menu) {
-		if m.Item(tr(c, "video.noSubtitle")).Checked(row.subtitle < 0).Chosen() {
+	dropdownControl(c.Key("subtitles"), p, tr(c, "video.subtitles"), caption, v.Busy, groupedSelect, func(m *ui.Menu) {
+		if m.Item(off).Checked(row.subtitle < 0).Chosen() {
 			row.subtitle = -1
 		}
 		for j, sub := range item.Subtitles {
@@ -143,10 +152,5 @@ func (v *View) videoOptions(c *ui.Context, p palette, row *videoRow) {
 				row.subtitle = j
 			}
 		}
-	})
-}
-
-func videoOption(c *ui.Context, p palette, label, value string, disabled bool, choose func(*ui.Menu)) {
-	dropdownControl(c, p, label, value, disabled, labeledSelect, choose).
-		Grow(1).Basis(0).MinWidth(0).MaxWidth(138).Tooltip(value)
+	}, icons["captions"]).Width(max(136, groupedDropdownWidth(c, off, true))).MinWidth(0)
 }

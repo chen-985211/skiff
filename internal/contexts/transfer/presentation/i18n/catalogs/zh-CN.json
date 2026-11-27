@@ -7,7 +7,7 @@
   "video.format": "格式",
   "video.quality": "画质",
   "video.subtitles": "字幕",
-  "video.noSubtitle": "不保存",
+  "video.noSubtitle": "不保存字幕",
   "video.audio": "仅音频",
   "video.empty": "未找到可下载的公开视频。可尝试视频所在的播放页或点播清单链接。",
   "video.merging": "正在合并",

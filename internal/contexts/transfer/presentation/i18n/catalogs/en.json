@@ -7,7 +7,7 @@
   "video.format": "Format",
   "video.quality": "Quality",
   "video.subtitles": "Subtitles",
-  "video.noSubtitle": "None",
+  "video.noSubtitle": "No subtitles",
   "video.audio": "Audio only",
   "video.empty": "No downloadable public video found. Try the player page or a video-on-demand manifest link.",
   "video.merging": "Merging",

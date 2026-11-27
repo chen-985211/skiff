@@ -8,7 +8,7 @@ import (
 )
 
 type palette struct {
-	sheetFace                                                                                                         ui.Color
+	sheetFace, selectFace                                                                                             ui.Color
 	shade                                                                                                             float32
 	canvas, panel, border, muted, accent, complete, paused, waiting, tint, haze, warm, rim, ice, lilac, active, scrim ui.Color
 }
@@ -26,9 +26,10 @@ func appearance(c *ui.Context, shade float32) palette {
 	}
 	pair := func(day, night string) ui.Color { return ui.Hex(day).Mix(ui.Hex(night), shade) }
 	p := palette{
-		sheetFace: pair("#e8eaee", "#454a54"),
-		shade:     shade,
-		canvas:    pair("#d6dae4", "#292e39"), panel: pair("#f8f9fa", "#363c48"), rim: pair("#f8f9fa", "#8390a5"),
+		sheetFace:  pair("#e8eaee", "#454a54"),
+		selectFace: pair("#92aac2", "#1e2b3c"),
+		shade:      shade,
+		canvas:     pair("#d6dae4", "#292e39"), panel: pair("#f8f9fa", "#363c48"), rim: pair("#f8f9fa", "#8390a5"),
 		haze: pair("#8a98b4", "#495469"), warm: pair("#dcd5de", "#4b424e"), tint: pair("#c5cbd8", "#50596b"),
 		ice: pair("#b9e5e7", "#739ca9"), lilac: pair("#c5b8d7", "#9586a9"),
 		border: pair("#adb6c7", "#606a7a"), muted: pair("#475366", "#c6cdd9"), accent: pair("#202532", "#e6e7eb"),

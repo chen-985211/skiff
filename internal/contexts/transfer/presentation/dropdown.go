@@ -1,14 +1,47 @@
 package presentation
 
-import "github.com/egoist/mygo/ui"
+import (
+	"math"
+
+	"github.com/egoist/mygo/ui"
+)
 
 type dropdownStyle uint8
 
 const (
+	dropdownHeight      = 32
+	dropdownInset       = 10
+	dropdownFontSize    = 13
+	dropdownFontWeight  = 500
+	dropdownIconSize    = 15
+	dropdownChevronSize = 14
+	groupedDropdownGap  = 6
+)
+
+const (
 	standardSelect dropdownStyle = iota
 	textFieldMenu
-	labeledSelect
+	groupedSelect
 )
+
+// A grouped row and a standalone trigger use the same resting surface.
+func dropdownSurface(c *ui.Context, e ui.Element, p palette) ui.Element {
+	fill := p.selectFace
+	if prefs := c.Preferences(); !prefs.ReduceTransparency && !prefs.HighContrast {
+		fill = fill.Alpha(.78)
+		e.InsetShadow(0, 1, 1, 0, p.rim.Alpha(.10))
+	}
+	return e.Radius(cornerCompact).Background(fill)
+}
+
+func groupedDropdownWidth(c *ui.Context, text string, withIcon bool) float32 {
+	w, _ := c.MeasureText(0, ui.Span{Text: text, Size: dropdownFontSize, Weight: dropdownFontWeight})
+	width := float32(math.Ceil(float64(w))) + 2*(dropdownInset+1) + groupedDropdownGap + dropdownChevronSize
+	if withIcon {
+		width += dropdownIconSize + groupedDropdownGap
+	}
+	return width
+}
 
 // dropdown owns the trigger and the in-window menu. Its local accent colors
 // are used by MyGo for both the highlighted label and its check mark.
@@ -25,24 +58,26 @@ func dropdownControl(c *ui.Context, p palette, label, value string, disabled boo
 	fieldAction := style == textFieldMenu
 	prefs := c.Preferences()
 	menu := *c.Theme()
-	menu.Surface = p.panel
-	menu.Accent = menu.Surface.Mix(menu.Text, .12)
+	menu.Surface = p.panel.Mix(p.selectFace, .40)
+	menu.Accent = menu.Surface.Mix(p.active, .22)
 	menu.AccentText = menu.Text
-	menu.Border = menu.Surface.Mix(p.border, .48)
+	menu.Border = menu.Surface.Mix(p.muted, .22)
 	if prefs.HighContrast {
 		menu.Border = p.border
 	}
 	return ui.Themed(c, &menu).Background(ui.Transparent).AlignItems(ui.Stretch).Children(func() {
 		trigger := ui.ButtonBase(c).Transition(controlMotion).Label(label).Disabled(disabled).FocusRing(true).Cursor(ui.CursorPointer).
-			Row().Height(32).PaddingX(10).Gap(8).AlignItems(ui.Center).Radius(cornerInline)
-		if style == labeledSelect {
-			trigger.Column().AlignItems(ui.Stretch).Height(48).PaddingX(0).Gap(2).FocusRing(false).Description(value)
-		}
+			Row().Height(dropdownHeight).PaddingX(dropdownInset).Gap(8).AlignItems(ui.Center).Radius(cornerInline).Background(ui.Transparent)
 		open := ui.Local(trigger, "expanded", func() bool { return false })
 		wasOpen := *open
 		var menuPanel ui.Element
 		var at, self ui.Anchor
-		if fieldAction {
+		switch style {
+		case standardSelect:
+			dropdownSurface(c, trigger, p)
+		case groupedSelect:
+			trigger.Gap(groupedDropdownGap).Value(value).Tooltip(value)
+		case textFieldMenu:
 			at, self = ui.AnchorTopEnd, ui.AnchorBottomEnd
 			trigger.Height(28).Gap(5).PaddingX(8).Radius(cornerSmall)
 		}
@@ -52,7 +87,7 @@ func dropdownControl(c *ui.Context, p palette, label, value string, disabled boo
 			Panel: func(panel ui.Element) {
 				menuPanel = panel
 				panel.AttachedOrigin().MinWidth(max(144, trigger.Bounds().W)).Padding(4).Radius(cornerCompact).Background(menu.Surface).Border(1, menu.Border).
-					NoShadow().Shadow(0, 3, 12, 0, p.scrim.Alpha(.16)).Transition(dropdownMotion)
+					NoShadow().Shadow(0, 4, 14, 0, p.scrim.Alpha(.22)).Transition(dropdownMotion)
 			},
 			Item: func(item ui.Element) {
 				item.Height(30).PaddingX(8).Radius(cornerInline).FontSize(13)
@@ -64,49 +99,33 @@ func dropdownControl(c *ui.Context, p palette, label, value string, disabled boo
 		if wasOpen && !*open && !disabled {
 			trigger.Focus()
 		}
-		// Let the underlying sheet show through at rest. Keep an opaque
-		// alternative when the system requests reduced transparency.
-		fill, edge := p.panel.Alpha(.22), p.border.Alpha(.18)
-		if prefs.ReduceTransparency || prefs.HighContrast {
-			fill = p.panel.Mix(menu.Text, .025)
-		}
-		if fieldAction {
-			fill, edge = ui.Transparent, ui.Transparent
-		}
+		edge := ui.Transparent
 		if prefs.HighContrast {
 			edge = p.border
 		}
-		if trigger.Hovered() {
-			fill = p.panel.Mix(menu.Text, .07)
-		}
-		if trigger.Pressed() || *open {
-			fill = menu.Accent
+		switch {
+		case trigger.Pressed() || *open:
+			trigger.Background(p.selectFace.Mix(p.active, .26))
+		case trigger.Hovered():
+			trigger.Background(p.selectFace.Mix(p.active, .14))
 		}
 		if trigger.FocusVisible() {
 			edge = p.active
 		}
 		angle := trigger.AnimateTo("chevron", 180*amount(*open), selectionSpring)
-		face := trigger
-		if style == labeledSelect {
-			// The caption and value share one hit target and one keyboard stop.
-			trigger.Children(func() {
-				ui.Text(c, label).FontSize(11).FixedLineHeight(14).SingleLine().TextColor(p.muted).AccessHidden(true)
-				face = ui.Row(c).Transition(controlMotion).FillWidth().Height(32).AlignItems(ui.Center).Gap(8).PaddingX(10).Radius(cornerInline)
-			})
-		}
-		face.Background(fill).Border(1, edge).Children(func() {
+		trigger.Border(1, edge).Children(func() {
 			if len(icon) > 0 {
-				ui.Icon(c, icon[0]).Size(15, 15).TextColor(p.muted).AccessHidden(true)
+				ui.Icon(c, icon[0]).Size(dropdownIconSize, dropdownIconSize).Shrink(0).TextColor(p.muted).AccessHidden(true)
 			}
 			if value != "" {
-				caption := ui.Text(c, value).Transition(pageFade).SingleLine().FontSize(13).FontWeight(500).ContentTransition(textChange)
+				caption := ui.Text(c, value).Transition(pageFade).SingleLine().FontSize(dropdownFontSize).FontWeight(dropdownFontWeight).ContentTransition(textChange)
 				if fieldAction {
 					caption.Shrink(0).TextColor(p.muted).FontSize(12)
 				} else {
 					caption.Grow(1).MinWidth(0).TruncateMiddle()
 				}
 			}
-			ui.Icon(c, icons["chevron"]).Size(14, 14).Shrink(0).Rotate(angle).TextColor(p.muted)
+			ui.Icon(c, icons["chevron"]).Size(dropdownChevronSize, dropdownChevronSize).Shrink(0).Rotate(angle).TextColor(p.muted)
 		})
 	})
 }
