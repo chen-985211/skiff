@@ -13,6 +13,9 @@ import (
 )
 
 func (c *Client) Enqueue(ctx context.Context, s application.TransferSpec) error {
+	if s.Media != nil && !s.Media.WebVTT {
+		return c.enqueueMedia(ctx, s)
+	}
 	if s.TorrentHash != "" {
 		return c.enqueueTorrent(ctx, s)
 	}
@@ -20,6 +23,9 @@ func (c *Client) Enqueue(ctx context.Context, s application.TransferSpec) error 
 		return downloadDirectoryError(err)
 	}
 	options := map[string]string{"gid": s.ID, "dir": s.Directory, "pause": strconv.FormatBool(s.Paused)}
+	if s.PageMedia {
+		options["force-save"] = "false"
+	}
 	options["max-download-limit"] = strconv.FormatInt(s.DownloadLimit, 10)
 	options["min-split-size"] = strconv.FormatInt(s.Disk.SplitBytes(), 10)
 	if s.Disk.Allocation != "" {
@@ -62,7 +68,7 @@ func (c *Client) Enqueue(ctx context.Context, s application.TransferSpec) error 
 	if err := engineNetwork(s, options); err != nil {
 		return err
 	}
-	if needsLocalRoute(s) {
+	if s.Media != nil || needsLocalRoute(s) {
 		var err error
 		source, err = c.routes.register(s)
 		if err != nil {
@@ -86,6 +92,9 @@ func downloadDirectoryError(err error) error {
 }
 
 func (c *Client) Execute(ctx context.Context, id string, cmd application.Command) error {
+	if c.media.action(id, cmd) {
+		return nil
+	}
 	switch cmd {
 	case application.Prioritize:
 		return c.call(ctx, "aria2.changePosition", []any{id, 0, "POS_SET"}, nil)
@@ -155,6 +164,11 @@ func (c *Client) Observe(ctx context.Context) ([]application.Observation, error)
 		}
 		firstWaiting := true
 		for _, t := range tasks {
+			if t.Status == "error" {
+				if code := c.routes.failure(t.GID); code != "" {
+					c.media.fail(t.GID, code)
+				}
+			}
 			if t.Status == "complete" || t.Status == "error" || t.Status == "removed" {
 				c.routes.remove(t.GID)
 			}
@@ -223,7 +237,7 @@ func (c *Client) Observe(ctx context.Context) ([]application.Observation, error)
 			result = append(result, o)
 		}
 	}
-	return result, nil
+	return c.media.observe(result), nil
 }
 
 func missingGID(err error, id string) bool {

@@ -168,13 +168,16 @@ func (c *Client) ProtectCheckpoints(ctx context.Context, dir string, candidates 
 	}
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, checkMissingDownloadDirectory(ctx, dir)
-	}
-	if err != nil {
+		if err = checkMissingDownloadDirectory(ctx, dir); err != nil {
+			return nil, err
+		}
+	} else if err != nil {
 		return nil, downloadDirectoryError(err)
-	}
-	if err := checkDirectoryWrite(dir, false); err != nil {
+	} else if err := checkDirectoryWrite(dir, false); err != nil {
 		return nil, err
+	}
+	if len(candidates) > 0 && candidates[0].Group != "" {
+		return mediaOutputNames(entries, candidates), nil
 	}
 	hasCheckpoint := false
 	for _, entry := range entries {

@@ -25,11 +25,11 @@ const (
 func (v *View) newDialog(c *ui.Context, p palette, anchor ui.Rect, reveal float32) {
 	windowW, windowH := c.Size()
 	const left = sidebarWidth + workspaceInset
-	width := min(float32(420), windowW-left-workspaceInset)
+	width := min(float32(dockWidth), windowW-left-workspaceInset)
 	if anchor.W == 0 {
 		// A menu or keyboard shortcut can open the form from Settings, without a dock.
 		anchor = ui.Rect{
-			X: left + min(dockWidth, width) - dockActionWidth,
+			X: left + width - dockActionWidth,
 			Y: windowH - footerInset - dockHeight,
 			W: dockActionWidth,
 			H: primaryActionHeight,

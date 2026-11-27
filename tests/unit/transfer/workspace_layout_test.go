@@ -182,6 +182,27 @@ func TestWorkspaceDownloadSheetSharesTheSearchBarAnchor(t *testing.T) {
 	}
 }
 
+func TestWorkspaceSearchAndOpenSheetShareResponsiveWidth(t *testing.T) {
+	for _, screenWidth := range []int{660, 800, 1200} {
+		v := presentation.New(nil, presentation.Actions{})
+		v.Ready = true
+		tt := interactionScene(v, screenWidth, 640)
+		search := sourceBounds(t, tt, ui.RoleSearch, "任务搜索")
+		button := sourceBounds(t, tt, ui.RoleButton, "新建下载")
+		wantWidth := min(float32(472), float32(screenWidth)-search.X-26)
+		if got := button.X + button.W - search.X; got != wantWidth || search.W != wantWidth-button.W-12 {
+			t.Errorf("window %d: search %v button %v, want combined width %v", screenWidth, search, button, wantWidth)
+		}
+		if err := tt.Click("新建下载"); err != nil {
+			t.Fatal(err)
+		}
+		sheet := sourceBounds(t, tt, ui.RoleDialog, "新建下载")
+		if sheet.X != search.X || sheet.W != wantWidth || sheet.X+sheet.W > float32(screenWidth)-26 {
+			t.Errorf("window %d: sheet %v, expected width %v", screenWidth, sheet, wantWidth)
+		}
+	}
+}
+
 func TestWorkspaceDockFitsTranslationsWithoutMovingControls(t *testing.T) {
 	v := presentation.New(nil, presentation.Actions{})
 	v.Ready = true

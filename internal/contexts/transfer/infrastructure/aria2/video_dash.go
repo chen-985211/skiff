@@ -1,0 +1,284 @@
+package aria2
+
+import (
+	"context"
+	"encoding/xml"
+	"fmt"
+	"math"
+	"net/url"
+	"regexp"
+	"skiff/internal/contexts/transfer/application"
+	"strconv"
+	"strings"
+)
+
+type dashPoint struct {
+	T *int64 `xml:"t,attr"`
+	D int64  `xml:"d,attr"`
+	R int    `xml:"r,attr"`
+}
+type dashTemplate struct {
+	Init     string      `xml:"initialization,attr"`
+	Media    string      `xml:"media,attr"`
+	Scale    int64       `xml:"timescale,attr"`
+	Duration int64       `xml:"duration,attr"`
+	Start    *int64      `xml:"startNumber,attr"`
+	Offset   int64       `xml:"presentationTimeOffset,attr"`
+	Timeline []dashPoint `xml:"SegmentTimeline>S"`
+}
+type dashList struct {
+	Init struct {
+		URL   string `xml:"sourceURL,attr"`
+		Range string `xml:"range,attr"`
+	} `xml:"Initialization"`
+	Segments []struct {
+		URL   string `xml:"media,attr"`
+		Range string `xml:"mediaRange,attr"`
+	} `xml:"SegmentURL"`
+}
+type dashNode struct {
+	Base       string        `xml:"BaseURL"`
+	Template   *dashTemplate `xml:"SegmentTemplate"`
+	List       *dashList     `xml:"SegmentList"`
+	Protection []struct{}    `xml:"ContentProtection"`
+	Mime       string        `xml:"mimeType,attr"`
+	Type       string        `xml:"contentType,attr"`
+	Height     int           `xml:"height,attr"`
+}
+type dashRep struct {
+	dashNode
+	ID   string `xml:"id,attr"`
+	Rate int    `xml:"bandwidth,attr"`
+}
+type dashSet struct {
+	dashNode
+	Reps     []dashRep `xml:"Representation"`
+	Language string    `xml:"lang,attr"`
+}
+type dashPeriod struct {
+	dashNode
+	Sets     []dashSet `xml:"AdaptationSet"`
+	Duration string    `xml:"duration,attr"`
+}
+type dashManifest struct {
+	dashNode
+	Type     string       `xml:"type,attr"`
+	Duration string       `xml:"mediaPresentationDuration,attr"`
+	Periods  []dashPeriod `xml:"Period"`
+}
+
+func dashBase(parent *url.URL, ref string) *url.URL {
+	if parent == nil || strings.TrimSpace(ref) == "" {
+		return parent
+	}
+	return resolveAttachmentURL(parent, ref)
+}
+
+var dashVar = regexp.MustCompile(`\$(Number|Time|Bandwidth|RepresentationID)(?:%0([1-9][0-9]?)d)?\$|\$\$`)
+
+func dashParts(base *url.URL, set dashSet, rep dashRep, seconds float64) []string {
+	if base == nil {
+		return nil
+	}
+	list := rep.List
+	if list == nil {
+		list = set.List
+	}
+	if list != nil {
+		var parts []string
+		if list.Init.Range != "" || len(list.Segments) > maxMediaPieces {
+			return nil
+		}
+		if list.Init.URL != "" {
+			parts = append(parts, mediaURL(base, list.Init.URL))
+		}
+		for _, s := range list.Segments {
+			if s.Range != "" {
+				return nil
+			}
+			u := mediaURL(base, s.URL)
+			if u == "" {
+				return nil
+			}
+			parts = append(parts, u)
+		}
+		return parts
+	}
+	var tmpl dashTemplate
+	if set.Template != nil {
+		tmpl = *set.Template
+	}
+	if t := rep.Template; t != nil {
+		if t.Media != "" {
+			tmpl.Media = t.Media
+		}
+		if t.Init != "" {
+			tmpl.Init = t.Init
+		}
+		if t.Start != nil {
+			tmpl.Start = t.Start
+		}
+		if t.Scale != 0 {
+			tmpl.Scale = t.Scale
+		}
+		if t.Duration != 0 {
+			tmpl.Duration = t.Duration
+		}
+		if t.Offset != 0 {
+			tmpl.Offset = t.Offset
+		}
+		if t.Timeline != nil {
+			tmpl.Timeline = t.Timeline
+		}
+	}
+	if tmpl.Media == "" {
+		if rep.Base != "" && application.MediaExtension(base.String()) != "mpd" {
+			return []string{base.String()}
+		}
+		return nil
+	}
+	scale := max(int64(1), tmpl.Scale)
+	number := int64(1)
+	if tmpl.Start != nil {
+		number = *tmpl.Start
+	}
+	expand := func(pattern string, t int64) string {
+		value := dashVar.ReplaceAllStringFunc(pattern, func(key string) string {
+			if key == "$$" {
+				return "$"
+			}
+			p := dashVar.FindStringSubmatch(key)
+			if p[1] == "RepresentationID" {
+				return rep.ID
+			}
+			n := number
+			if p[1] == "Time" {
+				n = t
+			} else if p[1] == "Bandwidth" {
+				n = int64(rep.Rate)
+			}
+			width, _ := strconv.Atoi(p[2])
+			return fmt.Sprintf("%0*d", min(20, width), n)
+		})
+		return mediaURL(base, value)
+	}
+	var parts []string
+	if tmpl.Init != "" {
+		u := expand(tmpl.Init, 0)
+		if u == "" {
+			return nil
+		}
+		parts = append(parts, u)
+	}
+	points := tmpl.Timeline
+	if len(points) == 0 {
+		if tmpl.Duration <= 0 || seconds <= 0 {
+			return nil
+		}
+		points = []dashPoint{{D: tmpl.Duration, R: -1}}
+	}
+	stamp := int64(0)
+	for i, p := range points {
+		if p.D <= 0 {
+			return nil
+		}
+		if p.T != nil {
+			stamp = *p.T
+		}
+		count := int64(p.R) + 1
+		if p.R < 0 {
+			end := int64(math.Ceil(seconds*float64(scale))) + tmpl.Offset
+			if i+1 < len(points) && points[i+1].T != nil {
+				end = *points[i+1].T
+			}
+			count = int64(math.Ceil(float64(end-stamp) / float64(p.D)))
+		}
+		if count <= 0 || count > int64(maxMediaPieces-len(parts)) {
+			return nil
+		}
+		for range count {
+			u := expand(tmpl.Media, stamp)
+			if u == "" {
+				return nil
+			}
+			parts = append(parts, u)
+			stamp += p.D
+			number++
+		}
+	}
+	return parts
+}
+func (m mediaPage) dash(ctx context.Context, address string) ([]application.VideoFormat, int, []application.VideoSubtitle, error) {
+	b, base, err := m.resource(ctx, address, 2<<20)
+	if err != nil {
+		return nil, 0, nil, err
+	}
+	var doc dashManifest
+	if xml.Unmarshal(b, &doc) != nil || doc.Type == "dynamic" || len(doc.Periods) != 1 {
+		return nil, 0, nil, application.ErrVideoSource
+	}
+	p := doc.Periods[0]
+	base = dashBase(dashBase(base, doc.Base), p.Base)
+	dur := mediaDuration(p.Duration)
+	if dur == 0 {
+		dur = mediaDuration(doc.Duration)
+	}
+	var video, audio []application.VideoFormat
+	var subs []application.VideoSubtitle
+	for _, set := range p.Sets {
+		if len(set.Protection) > 0 {
+			continue
+		}
+		for _, r := range set.Reps {
+			if len(r.Protection) > 0 || len(video)+len(audio) > 100 {
+				continue
+			}
+			u := dashBase(dashBase(base, set.Base), r.Base)
+			if u == nil {
+				continue
+			}
+			kind := r.Type
+			if kind == "" {
+				kind = set.Type
+			}
+			mime := r.Mime
+			if mime == "" {
+				mime = set.Mime
+			}
+			if kind == "" {
+				kind, _, _ = strings.Cut(mime, "/")
+			}
+			parts := dashParts(u, set, r, float64(dur))
+			if len(parts) == 0 {
+				continue
+			}
+			f := application.VideoFormat{URL: fmt.Sprintf("%s#skiff-rendition-%d-%d", address, len(video), len(audio)), Plan: &application.MediaPlan{Tracks: [][]string{parts}}, Extension: "mp4", Height: max(r.Height, set.Height)}
+			switch kind {
+			case "video":
+				video = append(video, f)
+			case "audio":
+				f.Extension = "m4a"
+				f.AudioOnly = true
+				f.Plan.AudioOnly = true
+				audio = append(audio, f)
+			case "text":
+				if len(parts) == 1 && (application.MediaExtension(parts[0]) == "vtt" || application.MediaExtension(parts[0]) == "srt") {
+					lang := set.Language
+					if lang == "" {
+						lang = "und"
+					}
+					subs = append(subs, application.VideoSubtitle{URL: parts[0], Language: lang, Label: lang, Extension: application.MediaExtension(parts[0])})
+				}
+			}
+		}
+	}
+	if len(audio) > 0 {
+		for i := range video {
+			video[i].Plan.Tracks = append(video[i].Plan.Tracks, audio[0].Plan.Tracks[0])
+		}
+	}
+	if len(audio)+len(video) == 0 {
+		return nil, 0, nil, application.ErrVideoSource
+	}
+	return append(video, audio...), dur, subs, nil
+}

@@ -25,6 +25,9 @@ const (
 
 // Application and adapter errors exposed by the transfer use cases.
 const (
+	ErrVideoSource                ErrorCode = "VIDEO_SOURCE_UNSUPPORTED"
+	ErrVideoMerge                 ErrorCode = "VIDEO_MERGE_FAILED"
+	ErrVideoTool                  ErrorCode = "VIDEO_MERGE_TOOL_MISSING"
 	ErrAttachmentPageURL          ErrorCode = "ATTACHMENT_PAGE_URL_INVALID"
 	ErrAttachmentPageRead         ErrorCode = "ATTACHMENT_PAGE_READ_FAILED"
 	ErrAttachmentPageType         ErrorCode = "ATTACHMENT_PAGE_NOT_HTML"

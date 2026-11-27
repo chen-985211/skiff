@@ -207,14 +207,17 @@ func TestRenderWindowLightKeepsRelativePositionOnResize(t *testing.T) {
 	v := presentation.New(nil, presentation.Actions{})
 	v.Ready = true
 	tt := ui.NewTesterWith(v.Render, 1020, 680, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	// Compare background pixels only. The dock covers its greatest proportion
+	// of the background in the smallest window, including its shadow.
+	dock := sourceBounds(t, tt, ui.RoleToolbar, "下载工具栏")
+	const shadowMargin = 14
 	sample := func(w, h int) []color.RGBA {
 		tt.SetSize(w, h)
 		im := tt.Image()
 		var pixels []color.RGBA
 		for y := 60; y <= 94; y += 2 {
 			for x := 50; x <= 98; x += 2 {
-				// The dock covers this part of the field at the smallest size.
-				if y >= 90 && x < 60 {
+				if float32(y)*680/100 >= dock.Y-shadowMargin && float32(x)*1020/100 <= dock.X+dock.W+shadowMargin {
 					continue
 				}
 				pixels = append(pixels, im.RGBAAt(x*w/100, y*h/100))

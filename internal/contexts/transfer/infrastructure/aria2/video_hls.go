@@ -1,0 +1,159 @@
+package aria2
+
+import (
+	"context"
+	"math"
+	"net/url"
+	"regexp"
+	"skiff/internal/contexts/transfer/application"
+	"strconv"
+	"strings"
+)
+
+const maxMediaPieces = 20000
+
+var hlsFields = regexp.MustCompile(`([A-Z0-9-]+)=("[^"]*"|[^,]*)`)
+
+func hlsAttrs(line string) map[string]string {
+	m := map[string]string{}
+	for _, v := range hlsFields.FindAllStringSubmatch(line, -1) {
+		m[v[1]] = strings.Trim(v[2], "\"")
+	}
+	return m
+}
+
+type rendition struct {
+	url, group string
+	height     int
+}
+
+func (m mediaPage) hls(ctx context.Context, address string, height int) ([]application.VideoFormat, int, []application.VideoSubtitle, error) {
+	data, base, err := m.resource(ctx, address, 2<<20)
+	if err != nil {
+		return nil, 0, nil, err
+	}
+	lines := strings.Split(strings.ReplaceAll(string(data), "\r", ""), "\n")
+	if len(lines) == 0 || strings.TrimPrefix(strings.TrimSpace(lines[0]), "\ufeff") != "#EXTM3U" {
+		return nil, 0, nil, application.ErrVideoSource
+	}
+	var variants []rendition
+	audios := map[string]string{}
+	var subs []application.VideoSubtitle
+	for i, raw := range lines {
+		line := strings.TrimSpace(raw)
+		switch {
+		case strings.HasPrefix(line, "#EXT-X-SESSION-KEY:"):
+			return nil, 0, nil, application.ErrVideoSource
+		case strings.HasPrefix(line, "#EXT-X-MEDIA:"):
+			a := hlsAttrs(line)
+			u := mediaURL(base, a["URI"])
+			if u == "" {
+				continue
+			}
+			if a["TYPE"] == "AUDIO" && (audios[a["GROUP-ID"]] == "" || a["DEFAULT"] == "YES") {
+				audios[a["GROUP-ID"]] = u
+			}
+			if a["TYPE"] == "SUBTITLES" && len(subs) < 64 {
+				if sub, ok := m.hlsSubtitle(ctx, u, a); ok {
+					subs = append(subs, sub)
+				}
+			}
+		case strings.HasPrefix(line, "#EXT-X-STREAM-INF:") && i+1 < len(lines):
+			a := hlsAttrs(line)
+			_, h, _ := strings.Cut(a["RESOLUTION"], "x")
+			v, _ := strconv.Atoi(h)
+			u := mediaURL(base, lines[i+1])
+			if u != "" && len(variants) < 64 {
+				variants = append(variants, rendition{u, a["AUDIO"], v})
+			}
+		}
+	}
+	if len(variants) == 0 {
+		pieces, dur, ok := hlsPieces(lines, base)
+		if !ok {
+			return nil, 0, nil, application.ErrVideoSource
+		}
+		return []application.VideoFormat{{URL: address, Height: height, Extension: "mp4", Plan: &application.MediaPlan{Tracks: [][]string{pieces}}}}, dur, subs, nil
+	}
+	get := func(u string) ([]string, int) {
+		b, url, e := m.resource(ctx, u, 2<<20)
+		if e != nil {
+			return nil, 0
+		}
+		parts, d, ok := hlsPieces(strings.Split(string(b), "\n"), url)
+		if !ok {
+			return nil, 0
+		}
+		return parts, d
+	}
+	var result []application.VideoFormat
+	duration := 0
+	audioPieces := map[string][]string{}
+	for _, v := range variants {
+		parts, d := get(v.url)
+		if len(parts) == 0 {
+			continue
+		}
+		tracks := [][]string{parts}
+		if u := audios[v.group]; u != "" {
+			audio, exists := audioPieces[u]
+			if !exists {
+				audio, _ = get(u)
+				audioPieces[u] = audio
+				if len(audio) > 0 {
+					result = append(result, application.VideoFormat{URL: u, Extension: "m4a", AudioOnly: true, Plan: &application.MediaPlan{Tracks: [][]string{audio}, AudioOnly: true}})
+				}
+			}
+			if len(audio) == 0 {
+				continue
+			}
+			tracks = append(tracks, audio)
+		}
+		result = append(result, application.VideoFormat{URL: v.url, Height: v.height, Extension: "mp4", Plan: &application.MediaPlan{Tracks: tracks}})
+		duration = max(duration, d)
+	}
+	if len(result) == 0 {
+		return nil, 0, nil, application.ErrVideoSource
+	}
+	return result, duration, subs, nil
+}
+func hlsPieces(lines []string, base *url.URL) ([]string, int, bool) {
+	var parts []string
+	var seconds float64
+	ended := false
+	for _, line := range lines {
+		line = strings.TrimSpace(line)
+		switch {
+		case line == "":
+		case line == "#EXT-X-ENDLIST":
+			ended = true
+		case strings.HasPrefix(line, "#EXT-X-KEY:"):
+			if hlsAttrs(line)["METHOD"] != "NONE" {
+				return nil, 0, false
+			}
+		case strings.HasPrefix(line, "#EXT-X-BYTERANGE"), strings.HasPrefix(line, "#EXT-X-STREAM-INF"):
+			return nil, 0, false
+		case strings.HasPrefix(line, "#EXT-X-MAP:"):
+			a := hlsAttrs(line)
+			u := mediaURL(base, a["URI"])
+			if u == "" || a["BYTERANGE"] != "" {
+				return nil, 0, false
+			}
+			parts = append(parts, u)
+		case strings.HasPrefix(line, "#EXTINF:"):
+			v, _, _ := strings.Cut(strings.TrimPrefix(line, "#EXTINF:"), ",")
+			d, _ := strconv.ParseFloat(v, 64)
+			seconds += d
+		case !strings.HasPrefix(line, "#"):
+			u := mediaURL(base, line)
+			if u == "" {
+				return nil, 0, false
+			}
+			parts = append(parts, u)
+		}
+		if len(parts) > maxMediaPieces {
+			return nil, 0, false
+		}
+	}
+	return parts, int(math.Round(seconds)), ended && len(parts) > 0
+}

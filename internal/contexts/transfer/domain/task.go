@@ -71,6 +71,8 @@ type SeedPolicy struct {
 }
 
 type Record struct {
+	PageMedia                     bool            `json:",omitempty"`
+	Media                         *MediaPlan      `json:",omitempty"`
 	BrowserDuplicateIDs           string          `json:",omitempty"`
 	BrowserRequestID              string          `json:",omitempty"`
 	BrowserEnqueueFailed          bool            `json:",omitempty"`
@@ -101,13 +103,17 @@ type Record struct {
 	OutputName                    string
 }
 type Task struct {
-	seeding     bool
-	record      Record
-	connections int
-	nextInQueue bool
+	merging       bool
+	mergeProgress float64
+	seeding       bool
+	record        Record
+	connections   int
+	nextInQueue   bool
 }
 
 type Observation struct {
+	MergeProgress           float64
+	Merging                 bool
 	Seeding                 bool
 	NextInQueue             bool
 	Connections             int
@@ -130,6 +136,8 @@ func (t *Task) Observe(o Observation) {
 	}
 	t.record.Status, t.record.Error, t.record.Failure = o.Status, o.Error, o.Failure
 	t.record.Total, t.record.Completed, t.record.Speed = max(0, o.Total), max(0, o.Completed), max(0, o.Speed)
+	t.mergeProgress = o.MergeProgress
+	t.merging = o.Merging && o.Status == Active
 	t.seeding = o.Seeding && o.Status == Active
 	t.nextInQueue = o.Status == Waiting && o.NextInQueue
 	t.connections = max(0, o.Connections)
@@ -155,6 +163,7 @@ func (t *Task) MarkFailure(code ErrorCode, detail string) {
 	t.record.Failure = string(code)
 }
 
+func (t Task) Merging() bool     { return t.merging }
 func (t Task) Seeding() bool     { return t.seeding }
 func (t Task) NextInQueue() bool { return t.nextInQueue }
 func (t Task) Connections() int  { return t.connections }
@@ -232,11 +241,14 @@ func (t Task) Allows(command Command) bool {
 	case Retry:
 		return t.record.Status == Failed && !t.ResumeBlocked()
 	case Restart:
-		return t.record.Status == Failed && t.record.TorrentHash == ""
+		return t.record.Status == Failed && t.record.TorrentHash == "" && t.record.Media == nil
 	}
 	return false
 }
 func (t Task) Progress() float64 {
+	if t.merging {
+		return t.mergeProgress
+	}
 	if t.record.Status == Complete {
 		return 1
 	}

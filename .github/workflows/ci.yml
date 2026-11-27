@@ -56,14 +56,14 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y aria2 fonts-noto-cjk
+          sudo apt-get install -y aria2 ffmpeg fonts-noto-cjk
       - name: Install macOS test engine
         if: runner.os == 'macOS'
-        run: brew install aria2
+        run: brew install aria2 ffmpeg
       - name: Install Windows test engine
         if: runner.os == 'Windows'
         run: |
-          choco install aria2 --yes --no-progress
+          choco install aria2 ffmpeg --yes --no-progress
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           # The lifecycle tests must own aria2c itself, including its log handles.
           $package = Join-Path $env:ChocolateyInstall 'lib/aria2'

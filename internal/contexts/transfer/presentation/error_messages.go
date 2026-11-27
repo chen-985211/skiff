@@ -6,6 +6,7 @@ import (
 )
 
 var transferErrorMessages = map[application.ErrorCode]string{
+	application.ErrVideoSource: "error.videoSource", application.ErrVideoTool: "error.videoTool", application.ErrVideoMerge: "error.videoMerge",
 	application.ErrAttachmentPageURL:          "error.attachmentPageURL",
 	application.ErrAttachmentPageRead:         "error.attachmentPageRead",
 	application.ErrAttachmentPageType:         "error.attachmentPageType",

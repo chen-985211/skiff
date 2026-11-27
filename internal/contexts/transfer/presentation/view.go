@@ -9,6 +9,8 @@ import (
 )
 
 type API interface {
+	FindVideos(context.Context, string, application.NetworkSettings) ([]application.PageVideo, error)
+	AddVideos(context.Context, []application.VideoSelection, string, int, application.NetworkSettings) (application.BatchResult, error)
 	FindAttachments(context.Context, string, application.NetworkSettings) ([]application.Attachment, error)
 	AddAttachments(context.Context, []application.Attachment, string, int, application.NetworkSettings) (application.BatchResult, error)
 	RetryFTP(context.Context, string, string, string) error

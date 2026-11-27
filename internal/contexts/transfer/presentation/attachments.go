@@ -10,6 +10,8 @@ import (
 )
 
 type attachmentDraft struct {
+	video    bool
+	videos   []videoRow
 	open     bool
 	files    []application.Attachment
 	types    []string
@@ -47,7 +49,8 @@ func (a *attachmentDraft) selectRemaining(urls []string) {
 	}
 }
 
-func (v *View) findAttachments() {
+func (v *View) findAttachments() { v.findPage(false) }
+func (v *View) findPage(video bool) {
 	a := &v.attachments
 	api := v.API
 	a.cancelLookup()
@@ -64,7 +67,14 @@ func (v *View) findAttachments() {
 	a.cancel = cancel
 	go func() {
 		defer cancel()
-		files, err := api.FindAttachments(ctx, source, network)
+		var files []application.Attachment
+		var videos []application.PageVideo
+		var err error
+		if video {
+			videos, err = api.FindVideos(ctx, source, network)
+		} else {
+			files, err = api.FindAttachments(ctx, source, network)
+		}
 		v.dispatch(func() {
 			if seq != a.lookup {
 				return
@@ -75,6 +85,12 @@ func (v *View) findAttachments() {
 			}
 			if err != nil {
 				v.FormError = err
+				return
+			}
+			a.video = video
+			if video {
+				a.setVideos(videos)
+				a.open = true
 				return
 			}
 			a.files = files
@@ -109,8 +125,12 @@ func (v *View) attachmentTool(c *ui.Context, ink, btInk float32, disabled bool) 
 	}
 	tool := ui.Box(c.Key("find-attachments")).Transition(pageFade).Absolute().Right(0).Top(0).Bottom(0).
 		Opacity(editorOpacity(1-ink) * editorOpacity(1-btInk)).IgnoreInput(!active).AccessHidden(!active)
-	tool.Children(func() {
-		if secondaryAction(c, caption).FocusRing(true).Disabled(disabled || !active).Clicked() {
+	tool.Row().AlignItems(ui.Center).Gap(4).Children(func() {
+		title := caption
+		if !a.open && a.cancel == nil {
+			title = tr(c, "video.filesButton")
+		}
+		if secondaryAction(c, title).Label(caption).Tooltip(caption).PaddingX(7).FocusRing(true).Disabled(disabled || !active).Clicked() {
 			switch {
 			case a.cancel != nil:
 				a.cancelLookup()
@@ -122,6 +142,13 @@ func (v *View) attachmentTool(c *ui.Context, ink, btInk float32, disabled bool) 
 				v.findAttachments()
 			}
 			c.Invalidate()
+		}
+		if !a.open && a.cancel == nil {
+			label := tr(c, "video.find")
+			if secondaryAction(c, tr(c, "video.videoButton")).Label(label).Tooltip(label).PaddingX(7).FocusRing(true).Disabled(disabled || !active).Clicked() {
+				v.findPage(true)
+				c.Invalidate()
+			}
 		}
 	})
 }
@@ -135,6 +162,10 @@ func (v *View) linkEditor(c *ui.Context, p palette) {
 
 func (v *View) attachmentPreview(c *ui.Context, p palette) {
 	a := &v.attachments
+	if a.video {
+		v.videoPreview(c, p)
+		return
+	}
 	if len(a.files) == 0 {
 		ui.Text(c, tr(c, "attachments.empty")).Transition(pageFade).FillWidth().FontSize(13).TextColor(p.muted)
 		return

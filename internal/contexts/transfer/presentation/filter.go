@@ -36,6 +36,8 @@ func (v *View) count(filter string) int {
 }
 func statusText(c *ui.Context, status string) string {
 	switch status {
+	case "merging":
+		return tr(c, "video.merging")
 	case "active":
 		return tr(c, "task.downloading")
 	case "waiting_network":

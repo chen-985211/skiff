@@ -56,7 +56,14 @@ func (v *View) submit() {
 	fromPage := v.attachments.open
 	api := v.API
 	var files []application.Attachment
-	if fromPage {
+	var videos []application.VideoSelection
+	fromVideo := fromPage && v.attachments.video
+	if fromVideo {
+		videos = v.attachments.selectedVideos()
+		if len(videos) == 0 {
+			return
+		}
+	} else if fromPage {
 		files = v.attachments.selectedFiles()
 		if len(files) == 0 {
 			return
@@ -69,7 +76,9 @@ func (v *View) submit() {
 		defer cancel()
 		var result application.BatchResult
 		var err error
-		if fromPage {
+		if fromVideo {
+			result, err = api.AddVideos(ctx, videos, dir, limit, network)
+		} else if fromPage {
 			result, err = api.AddAttachments(ctx, files, dir, limit, network)
 		} else {
 			result, err = api.AddWithOptions(ctx, text, dir, opts)
@@ -86,7 +95,11 @@ func (v *View) submit() {
 				return
 			}
 			if fromPage && len(result.Remaining) > 0 {
-				v.attachments.selectRemaining(result.Remaining)
+				if fromVideo {
+					v.attachments.keepVideos(result.Remaining)
+				} else {
+					v.attachments.selectRemaining(result.Remaining)
+				}
 			} else {
 				v.URLs = strings.Join(result.Remaining, "\n")
 			}

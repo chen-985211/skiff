@@ -21,58 +21,65 @@ import (
 // ReadAttachments uses the configured HTTP transport without contacting aria2.
 // It fetches only the page, leaving individual files for the user's selection.
 func ReadAttachments(ctx context.Context, source string, network application.NetworkSettings) ([]application.Attachment, error) {
+	doc, page, err := readHTML(ctx, source, network)
+	if err != nil {
+		return nil, err
+	}
+	return pageAttachments(doc, page), nil
+}
+func readHTML(ctx context.Context, source string, network application.NetworkSettings) (*html.Node, *url.URL, error) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, source, nil)
 	if err != nil {
-		return nil, application.ErrAttachmentPageURL
+		return nil, nil, application.ErrAttachmentPageURL
 	}
 	req.Header.Set("Accept", "text/html, application/xhtml+xml")
 	resp, err := sourceClient(application.TransferSpec{Network: network}).Do(req)
 	if err != nil {
 		if errors.Is(err, application.ErrTooManyRedirects) {
-			return nil, application.ErrTooManyRedirects
+			return nil, nil, application.ErrTooManyRedirects
 		}
-		return nil, application.Wrap(application.ErrAttachmentPageRead, err)
+		return nil, nil, application.Wrap(application.ErrAttachmentPageRead, err)
 	}
 	defer resp.Body.Close()
 	switch resp.StatusCode {
 	case http.StatusNotFound, http.StatusGone:
-		return nil, application.ErrDownloadNotFound
+		return nil, nil, application.ErrDownloadNotFound
 	case http.StatusUnauthorized, http.StatusForbidden:
-		return nil, application.ErrDownloadAuthorization
+		return nil, nil, application.ErrDownloadAuthorization
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, application.ErrAttachmentPageRead
+		return nil, nil, application.ErrAttachmentPageRead
 	}
 	contentType := resp.Header.Get("Content-Type")
 	kind, _, _ := mime.ParseMediaType(contentType)
 	if kind != "" && kind != "text/html" && kind != "application/xhtml+xml" {
-		return nil, application.ErrAttachmentPageType
+		return nil, nil, application.ErrAttachmentPageType
 	}
 	const maxPageBytes = 4 << 20
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxPageBytes+1))
 	if err != nil {
-		return nil, application.Wrap(application.ErrAttachmentPageRead, err)
+		return nil, nil, application.Wrap(application.ErrAttachmentPageRead, err)
 	}
 	if len(body) > maxPageBytes {
-		return nil, application.ErrAttachmentPageSize
+		return nil, nil, application.ErrAttachmentPageSize
 	}
 	if kind == "" && !strings.HasPrefix(http.DetectContentType(body), "text/html") {
-		return nil, application.ErrAttachmentPageType
+		return nil, nil, application.ErrAttachmentPageType
 	}
 	decoded, err := charset.NewReader(bytes.NewReader(body), contentType)
 	if err != nil {
-		return nil, application.Wrap(application.ErrAttachmentPageRead, err)
+		return nil, nil, application.Wrap(application.ErrAttachmentPageRead, err)
 	}
 	doc, err := html.Parse(decoded)
 	if err != nil {
-		return nil, application.Wrap(application.ErrAttachmentPageRead, err)
+		return nil, nil, application.Wrap(application.ErrAttachmentPageRead, err)
 	}
-	return pageAttachments(doc, resp.Request.URL), nil
+	return doc, resp.Request.URL, nil
 }
 
-func pageAttachments(doc *html.Node, page *url.URL) []application.Attachment {
+func pageBase(doc *html.Node, page *url.URL) *url.URL {
 	base := page
 	for n := range doc.Descendants() {
 		if n.DataAtom == atom.Base {
@@ -84,6 +91,10 @@ func pageAttachments(doc *html.Node, page *url.URL) []application.Attachment {
 			}
 		}
 	}
+	return base
+}
+func pageAttachments(doc *html.Node, page *url.URL) []application.Attachment {
+	base := pageBase(doc, page)
 	var files []application.Attachment
 	indexes := make(map[string]int)
 	for n := range doc.Descendants() {

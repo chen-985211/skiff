@@ -1,0 +1,372 @@
+package aria2
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"image"
+	_ "image/gif"
+	_ "image/jpeg"
+	_ "image/png"
+	"io"
+	"mime"
+	"net/http"
+	"net/url"
+	"path"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"golang.org/x/image/draw"
+	_ "golang.org/x/image/webp"
+	"golang.org/x/net/html"
+	"golang.org/x/net/html/atom"
+	"skiff/internal/contexts/transfer/application"
+)
+
+type mediaPage struct{ client *http.Client }
+type videoEntry struct {
+	application.PageVideo
+	poster  string
+	sources []videoSource
+}
+type videoSource struct {
+	address, mime string
+	height        int
+}
+
+func field(n *html.Node, key string) string { v, _ := attribute(n, key); return strings.TrimSpace(v) }
+func mediaURL(base *url.URL, raw string) string {
+	if u := resolveAttachmentURL(base, raw); u != nil {
+		return u.String()
+	}
+	return ""
+}
+func (m mediaPage) resource(ctx context.Context, address string, limit int64) ([]byte, *url.URL, error) {
+	req, err := http.NewRequestWithContext(ctx, "GET", address, nil)
+	if err != nil {
+		return nil, nil, application.ErrVideoSource
+	}
+	res, err := m.client.Do(req)
+	if err != nil {
+		return nil, nil, application.Wrap(application.ErrAttachmentPageRead, err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != 200 {
+		return nil, nil, application.ErrAttachmentPageRead
+	}
+	b, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
+	if err != nil || int64(len(b)) > limit {
+		return nil, nil, application.ErrAttachmentPageSize
+	}
+	return b, res.Request.URL, nil
+}
+func (m mediaPage) thumbnail(ctx context.Context, source string) image.Image {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	b, _, err := m.resource(ctx, source, 2<<20)
+	if err != nil {
+		return nil
+	}
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(b))
+	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 || int64(cfg.Width)*int64(cfg.Height) > 8_000_000 {
+		return nil
+	}
+	src, _, err := image.Decode(bytes.NewReader(b))
+	if err != nil {
+		return nil
+	}
+	scale := min(1.0, 200.0/float64(cfg.Width), 150.0/float64(cfg.Height))
+	w, h := max(1, int(float64(cfg.Width)*scale)), max(1, int(float64(cfg.Height)*scale))
+	dst := image.NewRGBA(image.Rect(0, 0, w, h))
+	draw.ApproxBiLinear.Scale(dst, dst.Bounds(), src, src.Bounds(), draw.Src, nil)
+	return dst
+}
+
+var resLabel = regexp.MustCompile(`(?i)(?:^|[^0-9])([1-9][0-9]{1,3})p(?:$|[^a-z0-9])`)
+
+func sourceInfo(base *url.URL, n *html.Node) videoSource {
+	address := mediaURL(base, field(n, "src"))
+	height, _ := strconv.Atoi(field(n, "height"))
+	for _, v := range []string{field(n, "res"), field(n, "data-height"), field(n, "label"), field(n, "size"), address} {
+		if height > 0 {
+			break
+		}
+		if num, e := strconv.Atoi(v); e == nil && num > 0 {
+			height = num
+		} else if parts := resLabel.FindStringSubmatch(v); len(parts) > 0 {
+			height, _ = strconv.Atoi(parts[1])
+		}
+	}
+	return videoSource{address, field(n, "type"), height}
+}
+func (m mediaPage) formats(ctx context.Context, s videoSource) ([]application.VideoFormat, int, []application.VideoSubtitle, error) {
+	ext := application.MediaExtension(s.address)
+	s.mime, _, _ = mime.ParseMediaType(s.mime)
+	if ext == "m3u8" || strings.Contains(strings.ToLower(s.mime), "mpegurl") {
+		return m.hls(ctx, s.address, s.height)
+	}
+	if ext == "mpd" || s.mime == "application/dash+xml" {
+		return m.dash(ctx, s.address)
+	}
+	switch s.mime {
+	case "video/mp4":
+		ext = "mp4"
+	case "video/webm":
+		ext = "webm"
+	}
+	switch ext {
+	case "mp4", "m4v", "mov", "webm", "ogv", "ogg":
+		return []application.VideoFormat{{URL: s.address, Height: s.height, Extension: ext}}, 0, nil, nil
+	}
+	return nil, 0, nil, nil
+}
+func ReadVideos(ctx context.Context, source string, network application.NetworkSettings) ([]application.PageVideo, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	m := mediaPage{sourceClient(application.TransferSpec{Network: network})}
+	page, err := url.Parse(source)
+	if err != nil {
+		return nil, application.ErrAttachmentPageURL
+	}
+	var entries []videoEntry
+	if ext := application.MediaExtension(source); ext == "mpd" || ext == "m3u8" {
+		entries = []videoEntry{{PageVideo: application.PageVideo{Title: path.Base(page.Path)}, sources: []videoSource{{address: source}}}}
+	} else {
+		doc, final, err := readHTML(ctx, source, network)
+		if err != nil {
+			return nil, err
+		}
+		entries = htmlVideos(doc, pageBase(doc, final), page)
+	}
+	var wg sync.WaitGroup
+	jobs := make(chan int, len(entries))
+	for i := range entries {
+		jobs <- i
+	}
+	close(jobs)
+	errs := make([]error, len(entries))
+	for range min(4, len(entries)) {
+		wg.Go(func() {
+			for i := range jobs {
+				v := &entries[i]
+				seen := map[string]bool{}
+				for _, s := range v.sources {
+					if s.address == "" || seen[s.address] {
+						continue
+					}
+					seen[s.address] = true
+					formats, seconds, subs, e := m.formats(ctx, s)
+					if e != nil {
+						errs[i] = e
+						continue
+					}
+					v.Formats = append(v.Formats, formats...)
+					if seconds > 0 {
+						v.Duration = seconds
+					}
+					v.Subtitles = append(v.Subtitles, subs...)
+				}
+				slices.SortStableFunc(v.Formats, func(a, b application.VideoFormat) int {
+					if a.AudioOnly != b.AudioOnly {
+						if a.AudioOnly {
+							return 1
+						}
+						return -1
+					}
+					return b.Height - a.Height
+				})
+				for _, f := range v.Formats {
+					if f.Plan != nil {
+						f.Plan.Seconds = v.Duration
+					}
+				}
+				if len(v.Formats) > 0 && v.poster != "" {
+					v.Poster = m.thumbnail(ctx, v.poster)
+				}
+			}
+		})
+	}
+	wg.Wait()
+	if ctx.Err() != nil {
+		return nil, application.Wrap(application.ErrAttachmentPageRead, ctx.Err())
+	}
+	var videos []application.PageVideo
+	for _, v := range entries {
+		if len(v.Formats) > 0 {
+			videos = append(videos, v.PageVideo)
+		}
+	}
+	if len(videos) == 0 {
+		for _, e := range errs {
+			if e != nil {
+				return nil, e
+			}
+		}
+	}
+	return videos, nil
+}
+
+func htmlVideos(doc *html.Node, base, source *url.URL) []videoEntry {
+	var out []videoEntry
+	var ogTitle, ogPoster, ogURL string
+	for n := range doc.Descendants() {
+		switch n.DataAtom {
+		case atom.Meta:
+			val := field(n, "content")
+			switch field(n, "property") {
+			case "og:title":
+				ogTitle = val
+			case "og:image":
+				ogPoster = mediaURL(base, val)
+			case "og:video", "og:video:url", "og:video:secure_url":
+				ogURL = mediaURL(base, val)
+			}
+		case atom.Video:
+			if len(out) >= 100 {
+				continue
+			}
+			v := videoEntry{poster: mediaURL(base, field(n, "poster"))}
+			v.Title = field(n, "title")
+			if v.Title == "" {
+				v.Title = field(n, "aria-label")
+			}
+			v.Target = source.Fragment != "" && source.Fragment == field(n, "id")
+			v.Duration = mediaDuration(field(n, "data-duration"))
+			v.sources = append(v.sources, sourceInfo(base, n))
+			for ch := range n.Descendants() {
+				switch ch.DataAtom {
+				case atom.Source:
+					v.sources = append(v.sources, sourceInfo(base, ch))
+				case atom.Track:
+					kind := field(ch, "kind")
+					if kind != "" && kind != "captions" && kind != "subtitles" {
+						continue
+					}
+					address := mediaURL(base, field(ch, "src"))
+					if address == "" {
+						continue
+					}
+					ext := application.MediaExtension(address)
+					if ext != "srt" {
+						ext = "vtt"
+					}
+					lang := field(ch, "srclang")
+					if lang == "" {
+						lang = "und"
+					}
+					label := field(ch, "label")
+					if label == "" {
+						label = lang
+					}
+					v.Subtitles = append(v.Subtitles, application.VideoSubtitle{URL: address, Language: lang, Label: label, Extension: ext})
+				}
+			}
+			out = append(out, v)
+		}
+	}
+	var details []videoEntry
+	for n := range doc.Descendants() {
+		if n.DataAtom == atom.Script && field(n, "type") == "application/ld+json" && n.FirstChild != nil {
+			var ld any
+			if json.Unmarshal([]byte(n.FirstChild.Data), &ld) == nil {
+				linkedVideos(ld, base, &details)
+			}
+		}
+	}
+	if len(out) == 0 {
+		out = details
+	} else {
+		byURL := map[string]videoEntry{}
+		for _, d := range details {
+			byURL[d.sources[0].address] = d
+		}
+		for i := range out {
+			v := &out[i]
+			for _, s := range v.sources {
+				if d, ok := byURL[s.address]; ok {
+					if v.Title == "" {
+						v.Title = d.Title
+					}
+					if v.poster == "" {
+						v.poster = d.poster
+					}
+					if v.Duration == 0 {
+						v.Duration = d.Duration
+					}
+					break
+				}
+			}
+		}
+	}
+	if len(out) == 0 && ogURL != "" {
+		out = append(out, videoEntry{sources: []videoSource{{address: ogURL}}})
+	}
+	pos := 0
+	if strings.HasSuffix(path.Dir(source.Path), "/video") {
+		pos, _ = strconv.Atoi(path.Base(source.Path))
+	}
+	for i := range out {
+		v := &out[i]
+		if len(out) == 1 {
+			if v.Title == "" {
+				v.Title = ogTitle
+			}
+			if v.poster == "" {
+				v.poster = ogPoster
+			}
+		}
+		if v.Title == "" {
+			for _, s := range v.sources {
+				if u, e := url.Parse(s.address); e == nil && u.Path != "" {
+					v.Title = path.Base(u.Path)
+					break
+				}
+			}
+		}
+		if v.Title == "" {
+			v.Title = fmt.Sprint(i + 1)
+		}
+		v.Target = v.Target || pos == i+1
+	}
+	return out
+}
+func linkedVideos(item any, base *url.URL, out *[]videoEntry) {
+	if len(*out) >= 100 {
+		return
+	}
+	switch obj := item.(type) {
+	case []any:
+		for _, child := range obj {
+			linkedVideos(child, base, out)
+		}
+	case map[string]any:
+		str := func(k string) string { v, _ := obj[k].(string); return v }
+		if str("@type") == "VideoObject" {
+			if address := mediaURL(base, str("contentUrl")); address != "" {
+				poster := str("thumbnailUrl")
+				if a, ok := obj["thumbnailUrl"].([]any); ok && len(a) > 0 {
+					poster, _ = a[0].(string)
+				}
+				*out = append(*out, videoEntry{PageVideo: application.PageVideo{Title: str("name"), Duration: mediaDuration(str("duration"))}, poster: mediaURL(base, poster), sources: []videoSource{{address: address}}})
+			}
+		}
+		linkedVideos(obj["@graph"], base, out)
+		linkedVideos(obj["video"], base, out)
+		linkedVideos(obj["mainEntity"], base, out)
+	}
+}
+func mediaDuration(value string) int {
+	value = strings.TrimSpace(value)
+	if seconds, err := strconv.ParseFloat(value, 64); err == nil && seconds > 0 && seconds < 1e9 {
+		return int(seconds + .5)
+	}
+	if d, e := time.ParseDuration(strings.ToLower(strings.TrimPrefix(value, "PT"))); e == nil && d > 0 {
+		return int(d.Round(time.Second).Seconds())
+	}
+	return 0
+}

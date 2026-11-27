@@ -14,7 +14,9 @@ import (
 
 type Client struct {
 	metadataDir      string
+	mediaDir         string
 	routes           downloadRoutes
+	media            mediaJobs
 	endpoint, secret string
 	http             *http.Client
 	sequence         atomic.Uint64

@@ -56,6 +56,9 @@ func cardAction(c *ui.Context, icon, text, label, status string, change ui.Conte
 }
 
 func (v *View) rowActions(c *ui.Context, t application.TaskDTO, displayStatus string, change ui.ContentTransition) {
+	if t.Merging {
+		displayStatus = "merging"
+	}
 	if v.Busy {
 		return
 	}
@@ -71,6 +74,10 @@ func (v *View) rowActions(c *ui.Context, t application.TaskDTO, displayStatus st
 			label, text, icon = tr(c, "ftp.signIn"), tr(c, "ftp.signIn"), "download"
 		case t.CanRetry:
 			label, text, icon, cmd = tr(c, "task.retry"), tr(c, "task.retry"), "retry", application.Retry
+			if t.Failure == string(application.ErrVideoMerge) || t.Failure == string(application.ErrVideoTool) {
+				text = tr(c, "video.retryMerge")
+				label = text
+			}
 		}
 		if cmd == "" && !t.NeedsFTPLogin && v.detailID == t.ID {
 			state := statusText(c, displayStatus)
@@ -224,6 +231,9 @@ func (v *View) taskProgress(c *ui.Context, p palette, t application.TaskDTO, col
 	section := ui.Column(c.Key("progress")).Gap(6).Transition(pageFade).Opacity(progress.opacity)
 	fraction := progress.fraction
 	known := t.Total > 0 || t.Status == "complete"
+	if t.Merging {
+		known = t.Progress >= 0
+	}
 	section.Children(func() {
 		ui.Row(c).Height(18).AlignItems(ui.Center).Children(func() {
 			metric, ink := "", p.muted
@@ -231,6 +241,8 @@ func (v *View) taskProgress(c *ui.Context, p palette, t application.TaskDTO, col
 				metric, ink = errorText(c.Locale(), actionError), c.Theme().Danger
 			} else if reason := taskFailureText(c.Locale(), t); reason != "" {
 				metric, ink = reason, c.Theme().Danger
+			} else if t.Merging {
+				metric = tr(c, "video.merging")
 			} else if t.Seeding {
 				metric = tr(c, "task.seeding")
 			} else if active && t.Speed > 0 {

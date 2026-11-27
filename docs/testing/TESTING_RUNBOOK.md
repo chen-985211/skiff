@@ -2,6 +2,8 @@
 
 依赖：Go 1.27.3+、aria2（macOS 可用 `brew install aria2`）；MyGo 版本锁定在 go.mod。
 
+网页视频验收使用系统的 FFmpeg 和 ffprobe 生成本地点播样例并检查成品的画面和音轨。运行 `go test -count=1 -tags integration ./tests/integration/transfer -run 'TestWebVideoSelectionAcceptance|TestVideoManifestMergeRetry'`。设置 `SKIFF_VIDEO_SCREENSHOTS` 为截图目录可保存完整操作步骤。
+
 完整检查还使用 Node.js 22 或以上版本运行浏览器扩展的回执测试。
 
 | 目的 | 命令 |

@@ -34,6 +34,8 @@ type NetworkSettings = domain.NetworkSettings
 type DiskSettings = domain.DiskSettings
 type SeedPolicy = domain.SeedPolicy
 type TransferSpec struct {
+	PageMedia                  bool
+	Media                      *MediaPlan
 	Seed                       SeedPolicy
 	PeerLimit                  int
 	BT                         BTSettings
@@ -52,6 +54,8 @@ type TransferSpec struct {
 	Paused                     bool
 }
 type Observation struct {
+	MergeProgress                 float64
+	Merging                       bool
 	Seeding                       bool
 	LocalRoute                    bool
 	HTTPRejected                  bool
@@ -62,7 +66,7 @@ type Observation struct {
 	Failure                       string
 	Total, Completed, Speed       int64
 }
-type OutputCandidate struct{ ID, Name string }
+type OutputCandidate struct{ ID, Name, Group, Stem string }
 
 type Engine interface {
 	SetDownloadLimit(context.Context, string, int64) error
@@ -88,6 +92,7 @@ type Repository interface {
 	Save(context.Context, State) error
 }
 type TaskDTO struct {
+	Merging                                       bool
 	Seeding                                       bool
 	PeerLimit                                     int
 	TorrentHash                                   string
@@ -117,6 +122,7 @@ type Snapshot struct {
 type Service struct {
 	networkWait        map[string]*networkWait
 	readAttachments    AttachmentReader
+	readVideos         VideoReader
 	subscriptions      map[string]BTSubscription
 	subscriptionMu     sync.Mutex
 	concurrencyPending bool
@@ -154,7 +160,7 @@ func transferSpec(r domain.Record, paused bool) TransferSpec {
 			headers = ""
 		}
 	}
-	return TransferSpec{Seed: r.Seed, PeerLimit: r.PeerLimit, TorrentHash: r.TorrentHash, SelectedFiles: r.SelectedFiles, Network: r.Network, DownloadLimit: r.DownloadLimit, Digest: digest, Disk: r.Disk, Headers: headers, FTPUser: r.FTPUser, FTPPassword: r.FTPPassword, ID: r.ID, URL: source, Directory: r.Directory, OutputName: name, Version: r.Version, ConnectionLimit: r.ConnectionLimit, Paused: paused}
+	return TransferSpec{PageMedia: r.PageMedia, Media: r.Media, Seed: r.Seed, PeerLimit: r.PeerLimit, TorrentHash: r.TorrentHash, SelectedFiles: r.SelectedFiles, Network: r.Network, DownloadLimit: r.DownloadLimit, Digest: digest, Disk: r.Disk, Headers: headers, FTPUser: r.FTPUser, FTPPassword: r.FTPPassword, ID: r.ID, URL: source, Directory: r.Directory, OutputName: name, Version: r.Version, ConnectionLimit: r.ConnectionLimit, Paused: paused}
 }
 func (s *Service) Open(ctx context.Context) error {
 	s.mu.Lock()
@@ -214,7 +220,7 @@ func (s *Service) Open(ctx context.Context) error {
 			}
 			continue
 		}
-		if o, ok := found[r.ID]; ok && (r.Headers != "" || o.LocalRoute || r.Status == domain.WaitingNetwork) {
+		if o, ok := found[r.ID]; ok && (r.Media != nil || r.Headers != "" || o.LocalRoute || r.Status == domain.WaitingNetwork) {
 			// Recreate expired loopback routes and interrupted transfers in the paused startup queue.
 			if err := s.engine.Execute(ctx, r.ID, Remove); err != nil {
 				return err
@@ -308,7 +314,7 @@ func (s *Service) execute(ctx context.Context, index int, command Command) error
 	}
 	// A paused task already owns an aria2 checkpoint. Resume it in place.
 	// A failed task with no bytes can adopt the source's current version on retry.
-	if command == Retry && r.TorrentHash == "" && r.Completed == 0 {
+	if command == Retry && r.Media == nil && r.TorrentHash == "" && r.Completed == 0 {
 		partial, err := s.engine.HasPartial(ctx, r)
 		if err != nil {
 			return err
@@ -373,14 +379,22 @@ func (s *Service) execute(ctx context.Context, index int, command Command) error
 			s.tasks = slices.Delete(s.tasks, index, index+1)
 		}
 	}
-	return s.persist(ctx)
+	if err := s.persist(ctx); err != nil {
+		return err
+	}
+	if command == Remove && r.Media != nil {
+		if cache, ok := s.engine.(interface{ DiscardMedia(string) error }); ok {
+			return cache.DiscardMedia(id)
+		}
+	}
+	return nil
 }
 
 func apply(task *domain.Task, o Observation) {
 	if task.Record().TorrentHash != "" {
 		o.Name, o.Path = "", ""
 	}
-	task.Observe(domain.Observation{Seeding: o.Seeding, NextInQueue: o.NextInQueue, Connections: o.Connections, Status: domain.Status(o.Status), Name: o.Name, Path: o.Path, Error: o.Error, Failure: o.Failure, Total: o.Total, Completed: o.Completed, Speed: o.Speed})
+	task.Observe(domain.Observation{MergeProgress: o.MergeProgress, Merging: o.Merging, Seeding: o.Seeding, NextInQueue: o.NextInQueue, Connections: o.Connections, Status: domain.Status(o.Status), Name: o.Name, Path: o.Path, Error: o.Error, Failure: o.Failure, Total: o.Total, Completed: o.Completed, Speed: o.Speed})
 }
 func (s *Service) Refresh(ctx context.Context) error {
 	s.mu.Lock()
@@ -492,7 +506,7 @@ func (s *Service) Snapshot() Snapshot {
 	snap := Snapshot{BTSubscriptions: s.btSources(), Directory: directory, Preferences: s.preferences}
 	for _, task := range s.tasks {
 		r := task.Record()
-		dto := TaskDTO{Seeding: task.Seeding(), PeerLimit: r.PeerLimit, TorrentHash: r.TorrentHash, DownloadLimit: r.DownloadLimit, MirrorSource: r.MirrorSource, NeedsFTPLogin: r.Failure == domain.FTPLoginRequired, CanPrioritize: task.Allows(Prioritize), NextInQueue: task.NextInQueue(), Connections: task.Connections(), ConnectionLimit: r.ConnectionLimit, ID: r.ID, URL: r.URL, Name: r.Name, Directory: r.Directory, Path: r.Path, Status: string(r.Status), Error: r.Error, Failure: r.Failure, Total: r.Total, Completed: r.Completed, Speed: r.Speed, Progress: task.Progress(), CanPause: task.Allows(Pause), CanResume: task.Allows(Resume), CanRetry: task.Allows(Retry), CanRestart: task.Allows(Restart)}
+		dto := TaskDTO{Merging: task.Merging(), Seeding: task.Seeding(), PeerLimit: r.PeerLimit, TorrentHash: r.TorrentHash, DownloadLimit: r.DownloadLimit, MirrorSource: r.MirrorSource, NeedsFTPLogin: r.Failure == domain.FTPLoginRequired, CanPrioritize: task.Allows(Prioritize), NextInQueue: task.NextInQueue(), Connections: task.Connections(), ConnectionLimit: r.ConnectionLimit, ID: r.ID, URL: r.URL, Name: r.Name, Directory: r.Directory, Path: r.Path, Status: string(r.Status), Error: r.Error, Failure: r.Failure, Total: r.Total, Completed: r.Completed, Speed: r.Speed, Progress: task.Progress(), CanPause: task.Allows(Pause), CanResume: task.Allows(Resume), CanRetry: task.Allows(Retry), CanRestart: task.Allows(Restart)}
 		snap.Tasks = append(snap.Tasks, dto)
 		if r.Status == domain.Active {
 			snap.Active++

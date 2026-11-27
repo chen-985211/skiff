@@ -43,7 +43,7 @@ const (
 	settingsHeight  = 34
 	footerInset     = 23
 	dockHeight      = primaryActionHeight
-	dockWidth       = 404
+	dockWidth       = 472
 	dockActionWidth = 152 // Shared by every locale and engine state.
 	dockActionInset = 8
 	cardWidth       = 336

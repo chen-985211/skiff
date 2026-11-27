@@ -124,6 +124,7 @@ func StartConfigured(ctx context.Context, dataDir, binary string, prefs applicat
 	}
 	go func() { _ = p.cmd.Wait(); logFile.Close(); close(p.done) }()
 	p.Client = NewClient(fmt.Sprintf("http://127.0.0.1:%d/jsonrpc", port), secret)
+	p.Client.mediaDir = filepath.Join(dataDir, "media")
 	p.Client.metadataDir = filepath.Join(dataDir, "torrents")
 	timer := time.NewTimer(8 * time.Second)
 	defer timer.Stop()
@@ -159,6 +160,7 @@ func (p *Process) Close(ctx context.Context) error {
 	p.closed = true
 	defer p.Client.http.CloseIdleConnections()
 	defer p.Client.routes.close()
+	defer p.Client.media.close()
 	select {
 	case <-p.done:
 		return application.ErrEngineExited

@@ -1,0 +1,380 @@
+package aria2
+
+import (
+	"bufio"
+	"context"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"mime/multipart"
+	"net/http"
+	"net/textproto"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"skiff/internal/contexts/transfer/infrastructure/persistence"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+
+	"skiff/internal/contexts/transfer/application"
+)
+
+type mediaJob struct {
+	outMicros atomic.Int64
+	spec      application.TransferSpec
+	dir       string
+	paused    bool
+	cancel    context.CancelFunc
+	done      chan struct{}
+	result    *application.Observation
+}
+type mediaJobs struct {
+	mu   sync.Mutex
+	jobs map[string]*mediaJob
+}
+
+func (g *mediaJobs) stop(id string, remove bool) {
+	g.mu.Lock()
+	j := g.jobs[id]
+	if j == nil {
+		g.mu.Unlock()
+		return
+	}
+	j.paused = true
+	if remove {
+		delete(g.jobs, id)
+	}
+	if j.cancel != nil {
+		j.cancel()
+	}
+	done := j.done
+	g.mu.Unlock()
+	if done != nil {
+		<-done
+	}
+}
+func (g *mediaJobs) close() {
+	g.mu.Lock()
+	ids := make([]string, 0, len(g.jobs))
+	for id := range g.jobs {
+		ids = append(ids, id)
+	}
+	g.mu.Unlock()
+	for _, id := range ids {
+		g.stop(id, true)
+	}
+}
+func (c *Client) enqueueMedia(ctx context.Context, s application.TransferSpec) error {
+	cache := c.mediaCache(s.ID)
+	if cache == "" {
+		return application.ErrVideoSource
+	}
+	if err := os.MkdirAll(cache, 0700); err != nil {
+		return downloadDirectoryError(err)
+	}
+	j := &mediaJob{spec: s, dir: cache, paused: s.Paused}
+	published, _ := os.ReadFile(filepath.Join(cache, "output"))
+	if name := string(published); filepath.IsLocal(name) && filepath.Base(name) == name {
+		j.result = mediaComplete(s.ID, filepath.Join(s.Directory, name))
+	} else if _, err := os.Stat(filepath.Join(cache, "ready")); errors.Is(err, os.ErrNotExist) {
+		// Only this task owns the spool. An incomplete, unseekable stream restarts from its beginning.
+		source, err := c.routes.register(s)
+		if err != nil {
+			return err
+		}
+		opts := map[string]string{"gid": s.ID, "dir": cache, "out": "incoming", "pause": strconv.FormatBool(s.Paused), "max-connection-per-server": "1", "split": "1", "allow-overwrite": "true", "auto-file-renaming": "false", "continue": "false", "file-allocation": "none", "no-proxy": "127.0.0.1", "all-proxy": "", "max-download-limit": strconv.FormatInt(s.DownloadLimit, 10), "max-tries": "1"}
+		if err = c.call(ctx, "aria2.addUri", []any{[]string{source}, opts}, nil); err != nil {
+			c.routes.remove(s.ID)
+			return err
+		}
+	} else if err != nil {
+		return downloadDirectoryError(err)
+	}
+	c.media.mu.Lock()
+	if c.media.jobs == nil {
+		c.media.jobs = map[string]*mediaJob{}
+	}
+	c.media.jobs[s.ID] = j
+	c.media.mu.Unlock()
+	return nil
+}
+func (c *Client) mediaCache(id string) string {
+	raw, e := hex.DecodeString(id)
+	if e != nil || len(raw) != 8 || c.mediaDir == "" {
+		return ""
+	}
+	return filepath.Join(c.mediaDir, id)
+}
+func (c *Client) DiscardMedia(id string) error {
+	if dir := c.mediaCache(id); dir != "" {
+		return os.RemoveAll(dir)
+	}
+	return nil
+}
+func (g *mediaJobs) action(id string, cmd application.Command) bool {
+	g.mu.Lock()
+	j := g.jobs[id]
+	if j == nil {
+		g.mu.Unlock()
+		return false
+	}
+	_, err := os.Stat(filepath.Join(j.dir, "ready"))
+	cached := err == nil
+	if cmd == application.Resume {
+		j.paused = false
+	}
+	g.mu.Unlock()
+	switch cmd {
+	case application.Pause:
+		g.stop(id, false)
+	case application.Retry, application.Restart, application.Remove:
+		g.stop(id, true)
+	}
+	return cached && (cmd == application.Pause || cmd == application.Resume)
+}
+func (g *mediaJobs) observe(all []application.Observation) []application.Observation {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if len(g.jobs) == 0 {
+		return all
+	}
+	indexes := map[string]int{}
+	for i, v := range all {
+		indexes[v.ID] = i
+	}
+	for id, j := range g.jobs {
+		i, found := indexes[id]
+		o := application.Observation{ID: id, Status: "waiting"}
+		if found {
+			o = all[i]
+		}
+		ready := filepath.Join(j.dir, "ready")
+		if o.Status == "complete" && j.result == nil && j.done == nil {
+			if _, e := os.Stat(ready); errors.Is(e, os.ErrNotExist) {
+				if e = os.Rename(filepath.Join(j.dir, "incoming"), ready); e != nil {
+					j.result = &application.Observation{ID: id, Status: "error", Failure: string(application.ErrVideoMerge)}
+				}
+			}
+		}
+		o.Name = j.spec.OutputName
+		o.Path = ""
+		if j.result != nil {
+			o = *j.result
+		} else if _, err := os.Stat(ready); err == nil {
+			if j.paused {
+				o.Status = "paused"
+			} else {
+				o.Status = "active"
+				o.Merging = true
+				o.MergeProgress = -1
+				if j.spec.Media.Seconds > 0 {
+					o.MergeProgress = min(1, float64(j.outMicros.Load())/(1e6*float64(j.spec.Media.Seconds)))
+				}
+				if j.done == nil {
+					ctx, cancel := context.WithCancel(context.Background())
+					j.cancel = cancel
+					j.done = make(chan struct{})
+					go g.finish(ctx, j)
+				}
+			}
+		}
+		if found {
+			all[i] = o
+		} else {
+			all = append(all, o)
+		}
+	}
+	return all
+}
+func mediaComplete(id, filename string) *application.Observation {
+	result := &application.Observation{ID: id, Status: "complete", Name: filepath.Base(filename), Path: filename}
+	if stat, err := os.Stat(filename); err == nil {
+		result.Total = stat.Size()
+		result.Completed = stat.Size()
+	}
+	return result
+}
+func (g *mediaJobs) finish(ctx context.Context, j *mediaJob) {
+	filename, err := mergeMedia(ctx, j)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if err == nil {
+		j.result = mediaComplete(j.spec.ID, filename)
+		_ = os.Remove(filepath.Join(j.dir, "ready"))
+		_ = os.Remove(filepath.Join(j.dir, "incoming.aria2"))
+	} else if ctx.Err() == nil {
+		j.result = &application.Observation{ID: j.spec.ID, Name: j.spec.OutputName, Status: "error", Failure: string(application.CodeOf(err))}
+	}
+	close(j.done)
+	j.done = nil
+	j.cancel()
+	j.cancel = nil
+}
+
+func (g *mediaJobs) fail(id string, code application.ErrorCode) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if j := g.jobs[id]; j != nil {
+		j.result = &application.Observation{ID: id, Name: j.spec.OutputName, Status: "error", Failure: string(code)}
+	}
+}
+func serveMedia(w http.ResponseWriter, r *http.Request, s application.TransferSpec) error {
+	if s.Media.WebVTT {
+		return serveWebVTT(w, r, s)
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	if r.Method == http.MethodHead {
+		return nil
+	}
+	mw := multipart.NewWriter(w)
+	_ = mw.SetBoundary("skiff-" + s.ID)
+	client := sourceClient(s)
+	for _, track := range s.Media.Tracks {
+		part, err := mw.CreatePart(textproto.MIMEHeader{"Content-Type": {"application/octet-stream"}})
+		if err != nil {
+			return err
+		}
+		for _, addr := range track {
+			req, err := http.NewRequestWithContext(r.Context(), "GET", addr, nil)
+			if err != nil {
+				return application.ErrVideoSource
+			}
+			resp, err := client.Do(req)
+			if err != nil {
+				return err
+			}
+			if resp.StatusCode != http.StatusOK {
+				resp.Body.Close()
+				switch resp.StatusCode {
+				case 401, 403:
+					return application.ErrDownloadAuthorization
+				case 404, 410:
+					return application.ErrDownloadNotFound
+				}
+				return application.ErrVideoSource
+			}
+			_, err = io.Copy(part, resp.Body)
+			resp.Body.Close()
+			if err != nil {
+				return err
+			}
+		}
+	}
+	return mw.Close()
+}
+func mergeMedia(ctx context.Context, j *mediaJob) (string, error) {
+	tool := os.Getenv("SKIFF_FFMPEG_BINARY")
+	if tool == "" {
+		var err error
+		tool, err = exec.LookPath("ffmpeg")
+		if err != nil {
+			for _, p := range []string{"/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"} {
+				if _, e := os.Stat(p); e == nil {
+					tool = p
+					break
+				}
+			}
+		}
+	}
+	if tool == "" {
+		return "", application.ErrVideoTool
+	}
+	if _, err := exec.LookPath(tool); err != nil {
+		return "", application.ErrVideoTool
+	}
+	spool, err := os.Open(filepath.Join(j.dir, "ready"))
+	if err != nil {
+		return "", application.Wrap(application.ErrVideoMerge, err)
+	}
+	defer spool.Close()
+	scratch, err := os.MkdirTemp(j.dir, "merge-")
+	if err != nil {
+		return "", downloadDirectoryError(err)
+	}
+	defer os.RemoveAll(scratch)
+	mr := multipart.NewReader(spool, "skiff-"+j.spec.ID)
+	args := []string{"-nostdin", "-v", "error", "-y", "-progress", "pipe:1", "-nostats"}
+	for i := range j.spec.Media.Tracks {
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		part, e := mr.NextPart()
+		if e != nil {
+			return "", application.ErrVideoMerge
+		}
+		name := filepath.Join(scratch, strconv.Itoa(i))
+		f, e := os.Create(name)
+		if e != nil {
+			return "", downloadDirectoryError(e)
+		}
+		_, e = io.Copy(f, part)
+		closeErr := f.Close()
+		if e != nil || closeErr != nil {
+			return "", application.ErrVideoMerge
+		}
+		// Accept only self-contained media. Playlists inside a downloaded segment must not resolve local paths or make network requests.
+		args = append(args, "-protocol_whitelist", "file", "-format_whitelist", "mov,mpegts,aac,mp3,matroska,webm,ogg", "-i", name)
+	}
+	if _, e := mr.NextPart(); e != io.EOF {
+		return "", application.ErrVideoMerge
+	}
+	if len(j.spec.Media.Tracks) == 2 {
+		args = append(args, "-map", "0:v:0", "-map", "1:a:0")
+	} else if j.spec.Media.AudioOnly {
+		args = append(args, "-map", "0:a:0")
+	} else {
+		args = append(args, "-map", "0:v:0", "-map", "0:a?")
+	}
+	if err := os.MkdirAll(j.spec.Directory, 0755); err != nil {
+		return "", downloadDirectoryError(err)
+	}
+	f, err := os.CreateTemp(j.spec.Directory, ".skiff-mux-*")
+	if err != nil {
+		return "", downloadDirectoryError(err)
+	}
+	tmp := f.Name()
+	f.Close()
+	defer os.Remove(tmp)
+	args = append(args, "-c", "copy", "-movflags", "+faststart", "-f", "mp4", tmp)
+	cmd := exec.CommandContext(ctx, tool, args...)
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return "", application.ErrVideoMerge
+	}
+	if err = cmd.Start(); err != nil {
+		return "", application.Wrap(application.ErrVideoMerge, err)
+	}
+	lines := bufio.NewScanner(out)
+	for lines.Scan() {
+		if value, ok := strings.CutPrefix(lines.Text(), "out_time_us="); ok {
+			if n, e := strconv.ParseInt(value, 10, 64); e == nil && n >= 0 {
+				j.outMicros.Store(n)
+			}
+		}
+	}
+	if err := cmd.Wait(); err != nil {
+		return "", application.Wrap(application.ErrVideoMerge, err)
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	base := filepath.Join(j.spec.Directory, j.spec.OutputName)
+	ext := filepath.Ext(base)
+	for i := 0; ; i++ {
+		out := base
+		if i > 0 {
+			out = fmt.Sprintf("%s.%d%s", strings.TrimSuffix(base, ext), i, ext)
+		}
+		if err := os.Link(tmp, out); err == nil {
+			if e := persistence.WriteAtomic(filepath.Join(j.dir, "output"), []byte(filepath.Base(out))); e != nil {
+				return "", downloadDirectoryError(e)
+			}
+			return out, nil
+		} else if !errors.Is(err, os.ErrExist) {
+			return "", downloadDirectoryError(err)
+		}
+	}
+}

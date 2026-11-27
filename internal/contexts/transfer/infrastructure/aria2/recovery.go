@@ -21,7 +21,12 @@ import (
 func (c *Client) ProbeResume(ctx context.Context, s application.TransferSpec, completed, total int64) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.URL, nil)
+	address := s.URL
+	if s.Media != nil && len(s.Media.Tracks) > 0 && len(s.Media.Tracks[0]) > 0 {
+		address = s.Media.Tracks[0][0]
+		completed, total = 0, 0
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
 		return false, domain.ErrorCode(domain.SourceUnavailable)
 	}

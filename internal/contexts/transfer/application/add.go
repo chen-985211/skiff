@@ -36,6 +36,7 @@ func (s *Service) AddBatchWithConnections(ctx context.Context, text, directory s
 }
 
 type AddOptions struct {
+	media           map[string]mediaOutput
 	browserID       string
 	Network         NetworkSettings `json:",omitzero"`
 	Mirrors         string
@@ -109,7 +110,7 @@ func (s *Service) addWithNames(ctx context.Context, text, directory string, opts
 			}
 			origin = current
 		}
-		requests[i] = TransferSpec{Network: network, URL: source, Headers: headers, Disk: disk}
+		requests[i] = TransferSpec{Media: opts.media[source].Plan, Network: network, URL: source, Headers: headers, Disk: disk}
 	}
 	sources := s.inspectBatch(ctx, requests, limit != 1)
 	if err := ctx.Err(); err != nil {
@@ -138,6 +139,9 @@ func (s *Service) addWithNames(ctx context.Context, text, directory string, opts
 			continue
 		}
 		task = domain.NewTask(s.nextID(), source, directory)
+		if opts.media != nil {
+			task.SetMedia(opts.media[source].Plan)
+		}
 		task.SetBrowserRequestID(opts.browserID)
 		task.SetMirrors(mirrors, sources[i].Digest)
 		task.SetNetwork(network)
@@ -156,7 +160,7 @@ func (s *Service) addWithNames(ctx context.Context, text, directory string, opts
 		if name == "" {
 			name = task.Record().Name
 		}
-		candidates = append(candidates, OutputCandidate{ID: task.Record().ID, Name: name})
+		candidates = append(candidates, OutputCandidate{ID: task.Record().ID, Name: name, Group: opts.media[source].Group, Stem: opts.media[source].Stem})
 		task.SetVersion(sources[i].SourceVersion)
 		task.PlanConnections(limit, sources[i].RangeBytes)
 		s.tasks = append(s.tasks, task)
@@ -164,6 +168,14 @@ func (s *Service) addWithNames(ctx context.Context, text, directory string, opts
 	result.Added = len(s.tasks) - len(oldTasks)
 	if result.Added == 0 {
 		return result, nil
+	}
+	if opts.media != nil {
+		for _, t := range oldTasks {
+			r := t.Record()
+			if queuedInDirectory(r.Status, r.Directory, directory) {
+				candidates = append(candidates, OutputCandidate{Name: r.Name})
+			}
+		}
 	}
 	protected, err := s.engine.ProtectCheckpoints(ctx, directory, candidates)
 	if err != nil {
@@ -223,6 +235,9 @@ func (s *Service) inspectBatch(ctx context.Context, sources []TransferSpec, rang
 			for i := range jobs {
 				if ctx.Err() != nil {
 					return
+				}
+				if sources[i].Media != nil {
+					continue
 				}
 				versions[i], _ = s.engine.InspectRequest(ctx, sources[i], ranges)
 			}

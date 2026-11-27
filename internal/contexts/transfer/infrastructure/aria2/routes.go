@@ -20,11 +20,12 @@ import (
 // fields, resolve redirects here and stream the final response back to aria2.
 // Ordinary downloads go directly through the engine.
 type downloadRoutes struct {
-	mu      sync.Mutex
-	server  *http.Server
-	base    string
-	byID    map[string]string
-	byToken map[string]application.TransferSpec
+	mu       sync.Mutex
+	server   *http.Server
+	base     string
+	byID     map[string]string
+	byToken  map[string]application.TransferSpec
+	failures map[string]application.ErrorCode
 }
 
 const redirectLimitQuery = "redirect-limit"
@@ -40,9 +41,11 @@ func (g *downloadRoutes) register(s application.TransferSpec) (string, error) {
 		g.base = "http://" + l.Addr().String()
 		g.server = &http.Server{Handler: http.HandlerFunc(g.serve), ReadHeaderTimeout: 5 * time.Second}
 		g.byID = make(map[string]string)
+		g.failures = make(map[string]application.ErrorCode)
 		g.byToken = make(map[string]application.TransferSpec)
 		go g.server.Serve(l)
 	}
+	delete(g.failures, g.byID[s.ID])
 	delete(g.byToken, g.byID[s.ID])
 	token := rand.Text()
 	g.byID[s.ID] = token
@@ -52,8 +55,14 @@ func (g *downloadRoutes) register(s application.TransferSpec) (string, error) {
 func (g *downloadRoutes) remove(id string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	delete(g.failures, g.byID[id])
 	delete(g.byToken, g.byID[id])
 	delete(g.byID, id)
+}
+func (g *downloadRoutes) failure(id string) application.ErrorCode {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.failures[g.byID[id]]
 }
 func (g *downloadRoutes) close() {
 	g.mu.Lock()
@@ -96,6 +105,19 @@ func (g *downloadRoutes) serve(w http.ResponseWriter, r *http.Request) {
 	g.mu.Unlock()
 	if !ok || r.Method != "GET" && r.Method != "HEAD" {
 		http.NotFound(w, r)
+		return
+	}
+	if s.Media != nil {
+		if err := serveMedia(w, r, s); err != nil {
+			if code := application.CodeOf(err); code != application.ErrUnexpected && r.Context().Err() == nil {
+				g.mu.Lock()
+				if g.byID[s.ID] == token {
+					g.failures[token] = code
+				}
+				g.mu.Unlock()
+			}
+			panic(http.ErrAbortHandler)
+		}
 		return
 	}
 	if r.URL.RawQuery == redirectLimitQuery {

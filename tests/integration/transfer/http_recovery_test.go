@@ -45,7 +45,7 @@ func downloadServiceWithClient(t *testing.T) (*application.Service, *aria2.Clien
 		}
 	})
 	var counter int
-	service := application.New(proc.Client, persistence.Repository{Path: filepath.Join(state, "tasks.json")}, t.TempDir(), func() string { counter++; return fmt.Sprintf("%016x", counter) }, application.WithAttachmentReader(aria2.ReadAttachments))
+	service := application.New(proc.Client, persistence.Repository{Path: filepath.Join(state, "tasks.json")}, t.TempDir(), func() string { counter++; return fmt.Sprintf("%016x", counter) }, application.WithAttachmentReader(aria2.ReadAttachments), application.WithVideoReader(aria2.ReadVideos))
 	if err := service.Open(t.Context()); err != nil {
 		t.Fatal(err)
 	}
