@@ -190,6 +190,7 @@ func (v *View) attachmentPreview(c *ui.Context, p palette) {
 					ui.Text(c, tr(c, "attachments.queued")).Transition(pageFade).Shrink(0).SingleLine().FontSize(11).TextColor(p.active)
 				}
 			})
-		}).FillWidth().Height(152).Label(tr(c, "attachments.files"))
+		}).FillWidth().Height(152).Padding(0, settingsScrollGutter, 0, 0).
+			ScrollbarStyle(settingsScrollbar(c, p)).Label(tr(c, "attachments.files"))
 	})
 }

@@ -107,6 +107,53 @@ func TestSelectingAttachmentTypesPreservesOtherChecks(t *testing.T) {
 	}
 }
 
+func TestAttachmentScrollbarClearsRowTextAndDragsToLastFile(t *testing.T) {
+	api := attachmentPreviewAPI{Service: service(t, &fakeEngine{}, &fakeRepo{})}
+	for i := range 32 {
+		version := fmt.Sprintf("v0.1.%d", i+1)
+		api.result = append(api.result, application.Attachment{
+			Title: "CleanCode " + version + " Preview", Filename: version, URL: "https://example.test/" + version,
+		})
+	}
+	done := make(chan func(), 1)
+	v := presentation.New(api, presentation.Actions{Dispatch: func(f func()) { done <- f }})
+	v.Snapshot = api.Snapshot()
+	v.Snapshot.Tasks = []application.TaskDTO{{ID: "queued", URL: api.result[1].URL, Directory: v.Snapshot.Directory, Status: "paused"}}
+	v.OpenNew()
+	v.URLs = "https://example.test/releases"
+	scene := interactionScene(v, 800, 560)
+	chooseSource(t, scene, "查找附件")
+	attachmentCompletion(t, done)()
+	scene.Frame()
+
+	list := sourceBounds(t, scene, ui.RoleList, "网页附件")
+	right := list.X + list.W
+	for _, label := range []string{api.result[0].Filename, "已在队列"} {
+		bounds := sourceBounds(t, scene, ui.RoleText, label)
+		if gap := right - (bounds.X + bounds.W); gap < 12 {
+			t.Errorf("%q leaves %.1f DIP for the 12 DIP scrollbar track", label, gap)
+		}
+	}
+	x := right - 6
+	scene.Move(x, list.Y+8)
+	scene.Press(x, list.Y+8)
+	scene.Move(x, list.Y+list.H-1)
+	scene.Release(x, list.Y+list.H-1)
+	scene.Frame()
+	last := api.result[len(api.result)-1]
+	bounds := sourceBounds(t, scene, ui.RoleText, last.Filename)
+	if bounds.Y < list.Y || bounds.Y+bounds.H > list.Y+list.H || !scene.HasText("已选 0 / 32") {
+		t.Fatalf("drag did not reveal the last file with selection intact: row %v, list %v", bounds, list)
+	}
+	chooseSource(t, scene, last.Title)
+	scene.Scroll(list.X+list.W/2, list.Y+list.H/2, 0, -2000)
+	scene.Frame()
+	first := sourceBounds(t, scene, ui.RoleText, api.result[0].Filename)
+	if first.Y < list.Y || first.Y+first.H > list.Y+list.H || !scene.HasText("已选 1 / 32") {
+		t.Fatalf("scrolling back did not preserve the selection: row %v, list %v", first, list)
+	}
+}
+
 func attachmentCompletion(t *testing.T, done <-chan func()) func() {
 	t.Helper()
 	select {
