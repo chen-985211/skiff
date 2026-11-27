@@ -52,6 +52,12 @@ func (c *Client) Enqueue(ctx context.Context, s application.TransferSpec) error 
 		options["allow-overwrite"] = "false"
 		options["auto-file-renaming"] = "true"
 	}
+	if strings.HasPrefix(s.URL, "http://") || strings.HasPrefix(s.URL, "https://") {
+		// Surface a broken connection to the queue; its recovery policy also respects manual pauses.
+		options["max-tries"] = "1"
+		options["connect-timeout"] = "10"
+		options["timeout"] = "30"
+	}
 	source := s.URL
 	if err := engineNetwork(s, options); err != nil {
 		return err
@@ -165,7 +171,11 @@ func (c *Client) Observe(ctx context.Context) ([]application.Observation, error)
 			case "22":
 				o.Failure = domain.SourceUnavailable
 				// aria2 reports the HTTP status in its generic protocol error.
-				if strings.HasSuffix(strings.TrimSpace(t.Error), " status=410") {
+				_, status, _ := strings.Cut(strings.TrimSpace(t.Error), " status=")
+				switch status {
+				case "401", "403", "407":
+					o.Failure = string(application.ErrDownloadAuthorization)
+				case "410":
 					o.Failure = string(application.ErrDownloadNotFound)
 				}
 			case "9":
@@ -190,6 +200,13 @@ func (c *Client) Observe(ctx context.Context) ([]application.Observation, error)
 			o.Connections, _ = strconv.Atoi(t.Connections)
 			o.Total, _ = strconv.ParseInt(t.Total, 10, 64)
 			o.Completed, _ = strconv.ParseInt(t.Completed, 10, 64)
+			switch t.ErrorCode {
+			case "2", "6", "19":
+				o.NetworkInterrupted = true
+			case "29", "1":
+				// Dropping an established stream can leave only "No URI available".
+				o.NetworkInterrupted = t.Error == "No URI available." || t.Error == "Got EOF from the server."
+			}
 			o.Speed, _ = strconv.ParseInt(t.Speed, 10, 64)
 			if len(t.Files) > 0 {
 				for _, entry := range t.Files[0].URIs {

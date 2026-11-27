@@ -10,11 +10,12 @@ import (
 type Status string
 
 const (
-	Waiting  Status = "waiting"
-	Active   Status = "active"
-	Paused   Status = "paused"
-	Complete Status = "complete"
-	Failed   Status = "error"
+	Waiting        Status = "waiting"
+	WaitingNetwork Status = "waiting_network"
+	Active         Status = "active"
+	Paused         Status = "paused"
+	Complete       Status = "complete"
+	Failed         Status = "error"
 )
 
 type Command string
@@ -111,7 +112,7 @@ type Observation struct {
 
 func (t *Task) Observe(o Observation) {
 	switch o.Status {
-	case Waiting, Active, Paused, Failed:
+	case Waiting, WaitingNetwork, Active, Paused, Failed:
 		// A restored transfer can report no lengths until its file is opened.
 		if o.Total == 0 && o.Completed == 0 {
 			o.Total, o.Completed = t.record.Total, t.record.Completed
@@ -218,7 +219,7 @@ func (t Task) Allows(command Command) bool {
 	case Remove:
 		return true
 	case Pause:
-		return t.record.Status == Active || t.record.Status == Waiting
+		return t.record.Status == Active || t.record.Status == Waiting || t.record.Status == WaitingNetwork
 	case Resume:
 		return t.record.Status == Paused
 	case Retry:

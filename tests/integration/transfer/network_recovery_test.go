@@ -1,0 +1,276 @@
+//go:build integration
+
+package transfer_test
+
+import (
+	"bytes"
+	"flag"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"skiff/internal/contexts/transfer/application"
+)
+
+// Use -skiff.outage=10m to run the product acceptance scenario in wall-clock time.
+var outageDuration = flag.Duration("skiff.outage", 2*time.Second, "time to keep the local download source offline")
+
+// Track bytes actually transferred. When reopening a control file aria2 may
+// read response headers with a GET before it asks for the missing data.
+type countingWriter struct {
+	http.ResponseWriter
+	bytes *atomic.Int64
+}
+
+func (w countingWriter) Write(p []byte) (int, error) {
+	n, err := w.ResponseWriter.Write(p)
+	w.bytes.Add(int64(n))
+	return n, err
+}
+func (w countingWriter) Flush() { w.ResponseWriter.(http.Flusher).Flush() }
+
+type recoverySource struct {
+	address string
+	server  *httptest.Server
+	handler http.Handler
+}
+
+func (s *recoverySource) connect(t *testing.T) {
+	t.Helper()
+	server := httptest.NewUnstartedServer(s.handler)
+	if s.address != "" {
+		server.Listener.Close()
+		listener, err := net.Listen("tcp4", s.address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		server.Listener = listener
+	}
+	s.address = server.Listener.Addr().String()
+	server.Start()
+	s.server = server
+	t.Cleanup(server.Close)
+}
+
+func (s *recoverySource) disconnect() {
+	s.server.Listener.Close()
+	s.server.CloseClientConnections()
+	s.server.Close()
+}
+
+func TestNetworkRecoveryKeepsManualPauses(t *testing.T) {
+	data := bytes.Repeat([]byte("Skiff range payload\n"), 260000)
+	var onlineAgain atomic.Bool
+	var resumedGets, pausedRequests atomic.Int32
+	var dataOffset, bootstrapBytes atomic.Int64
+	source := recoverySource{handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("ETag", `"original"`)
+		if onlineAgain.Load() {
+			if r.URL.Path != "/active.bin" {
+				pausedRequests.Add(1)
+			}
+			if r.Method == http.MethodGet && r.URL.Path == "/active.bin" {
+				span := r.Header.Get("Range")
+				if span == "" {
+					w = countingWriter{w, &bootstrapBytes}
+				} else {
+					var start, end int64
+					if _, err := fmt.Sscanf(span, "bytes=%d-%d", &start, &end); err != nil || start <= 0 {
+						t.Errorf("unexpected recovery range %q", span)
+					}
+					if end > start {
+						dataOffset.Store(start)
+						resumedGets.Add(1)
+					}
+				}
+			}
+		}
+		http.ServeContent(slowWriter{w, r.Context()}, r, "download", time.Time{}, bytes.NewReader(data))
+	})}
+	source.connect(t)
+	svc := downloadService(t)
+	for _, name := range []string{"paused.bin", "active.bin", "cancel.bin"} {
+		if _, err := svc.Add(t.Context(), source.server.URL+"/"+name, svc.Snapshot().Directory); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tasks := svc.Snapshot().Tasks
+	pause := func(id string) {
+		t.Helper()
+		if err := svc.Execute(t.Context(), id, application.Pause); err != nil {
+			t.Fatal(err)
+		}
+		awaitTask(t, svc, id, func(v application.TaskDTO) bool { return v.CanResume })
+	}
+	progress := func(v application.TaskDTO) bool { return v.Status == "active" && v.Completed >= 512<<10 }
+	awaitTask(t, svc, tasks[0].ID, progress)
+	pause(tasks[0].ID)
+	active := awaitTask(t, svc, tasks[1].ID, progress)
+	awaitTask(t, svc, tasks[2].ID, progress)
+	source.disconnect()
+	waiting := func(v application.TaskDTO) bool { return v.Status == "waiting_network" && v.CanPause && v.Speed == 0 }
+	stopped := awaitTask(t, svc, active.ID, waiting)
+	awaitTask(t, svc, tasks[2].ID, waiting)
+	pause(tasks[2].ID)
+	baseline := svc.Snapshot().Tasks
+	for until := time.Now().Add(*outageDuration); time.Now().Before(until); {
+		if err := svc.Refresh(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if got := svc.Snapshot().Tasks; !waiting(got[1]) || got[1].Completed != stopped.Completed || !got[0].CanResume || !got[2].CanResume {
+			t.Fatalf("offline queue changed: %+v", got)
+		}
+		time.Sleep(min(250*time.Millisecond, time.Until(until)))
+	}
+	onlineAgain.Store(true)
+	source.connect(t)
+	end := awaitTaskWithin(t, svc, active.ID, 45*time.Second, func(v application.TaskDTO) bool { return v.Status == "complete" || v.Status == "error" })
+	got, err := os.ReadFile(end.Path)
+	if err != nil || end.Status != "complete" || end.Path != active.Path || !bytes.Equal(got, data) || resumedGets.Load() != 1 || dataOffset.Load() != stopped.Completed || bootstrapBytes.Load() >= stopped.Completed {
+		t.Fatalf("resumed file: %+v, %v, requests %d", end, err, resumedGets.Load())
+	}
+	for _, i := range []int{0, 2} {
+		task := svc.Snapshot().Tasks[i]
+		if task.Status != "paused" || task.Completed != baseline[i].Completed || pausedRequests.Load() != 0 {
+			t.Fatalf("manual pause lost: %+v, requests %d", task, pausedRequests.Load())
+		}
+	}
+	t.Logf("offline %v, checkpoint %d bytes, resumed GET from byte %d, verified %d bytes, paused requests %d", *outageDuration, stopped.Completed, dataOffset.Load(), len(got), pausedRequests.Load())
+}
+
+func TestNetworkRecoveryPreservesPartialWhenSourceRejectsResume(t *testing.T) {
+	for _, tc := range []struct{ name, failure string }{
+		{"login", string(application.ErrDownloadAuthorization)},
+		{"changed", application.FailureSourceChanged},
+		{"changed-size", application.FailureSourceChanged},
+		{"no-range", application.FailureResumeUnsupported},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			data := bytes.Repeat([]byte("protected\n"), 300000)
+			var reconnect atomic.Bool
+			source := recoverySource{handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Header.Get("Cookie") != "session=test" {
+					t.Error("lost task credentials")
+				}
+				w.Header().Set("ETag", `"original"`)
+				payload := data
+				if tc.name == "changed-size" {
+					w.Header().Del("ETag")
+				}
+				if reconnect.Load() {
+					switch tc.name {
+					case "login":
+						w.WriteHeader(http.StatusForbidden)
+						return
+					case "changed":
+						w.Header().Set("ETag", `"new"`)
+					case "changed-size":
+						payload = data[:len(data)/2]
+					case "no-range":
+						r.Header.Del("Range")
+					}
+				}
+				http.ServeContent(slowWriter{w, r.Context()}, r, "protected.bin", time.Time{}, bytes.NewReader(payload))
+			})}
+			source.connect(t)
+			svc := downloadService(t)
+			if _, err := svc.AddWithOptions(t.Context(), source.server.URL+"/protected.bin", svc.Snapshot().Directory, application.AddOptions{Headers: "Cookie: session=test"}); err != nil {
+				t.Fatal(err)
+			}
+			id := svc.Snapshot().Tasks[0].ID
+			awaitTask(t, svc, id, func(v application.TaskDTO) bool { return v.Status == "active" && v.Completed >= 512<<10 })
+			source.disconnect()
+			partial := awaitTask(t, svc, id, func(v application.TaskDTO) bool { return v.Status == "waiting_network" })
+			read := func(path string) []byte {
+				t.Helper()
+				b, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return b
+			}
+			original, control := read(partial.Path), read(partial.Path+".aria2")
+			reconnect.Store(true)
+			source.connect(t)
+			end := awaitTask(t, svc, id, func(v application.TaskDTO) bool { return v.Status == "error" || v.Status == "complete" })
+			if end.Failure != tc.failure || end.CanRetry != (tc.name == "login") || !end.CanRestart || !bytes.Equal(read(partial.Path), original) || !bytes.Equal(read(partial.Path+".aria2"), control) {
+				t.Fatalf("unsafe recovery: %+v", end)
+			}
+		})
+	}
+}
+
+func TestNetworkRecoveryBeforeFirstByte(t *testing.T) {
+	for _, headers := range []string{"", "X-Test: forwarded"} {
+		t.Run(map[bool]string{false: "direct", true: "forwarded"}[headers != ""], func(t *testing.T) {
+			t.Parallel()
+			var onlineAgain atomic.Bool
+			started := make(chan struct{}, 1)
+			source := recoverySource{handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("ETag", `"initial"`)
+				if r.Method == http.MethodGet && !onlineAgain.Load() {
+					select {
+					case started <- struct{}{}:
+					default:
+					}
+					<-r.Context().Done()
+					return
+				}
+				http.ServeContent(w, r, "first.bin", time.Time{}, bytes.NewReader([]byte("payload")))
+			})}
+			source.connect(t)
+			svc := downloadService(t)
+			if _, err := svc.AddWithOptions(t.Context(), source.server.URL+"/first.bin", svc.Snapshot().Directory, application.AddOptions{Headers: headers, Network: application.NetworkSettings{Mode: "direct"}}); err != nil {
+				t.Fatal(err)
+			}
+			id := svc.Snapshot().Tasks[0].ID
+			awaitTask(t, svc, id, func(v application.TaskDTO) bool { return v.Status == "active" })
+			select {
+			case <-started:
+			case <-time.After(5 * time.Second):
+				t.Fatal("download did not reach the source")
+			}
+			source.disconnect()
+			awaitTask(t, svc, id, func(v application.TaskDTO) bool { return v.Status == "waiting_network" })
+			onlineAgain.Store(true)
+			source.connect(t)
+			end := awaitTask(t, svc, id, func(v application.TaskDTO) bool { return v.Status == "complete" })
+			b, err := os.ReadFile(end.Path)
+			if err != nil || string(b) != "payload" {
+				t.Fatalf("fresh connection failed: %q %v", b, err)
+			}
+		})
+	}
+}
+
+func TestNetworkRecoveryCanStillUseAReachableMirror(t *testing.T) {
+	data := bytes.Repeat([]byte("mirror data\n"), 300000)
+	serve := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.ServeContent(slowWriter{w, r.Context()}, r, "mirror.bin", time.Time{}, bytes.NewReader(data))
+	})
+	source := recoverySource{handler: serve}
+	source.connect(t)
+	mirror := httptest.NewServer(serve)
+	defer mirror.Close()
+	svc := downloadService(t)
+	if _, err := svc.AddWithOptions(t.Context(), source.server.URL+"/file", svc.Snapshot().Directory, application.AddOptions{Mirrors: mirror.URL + "/file"}); err != nil {
+		t.Fatal(err)
+	}
+	id := svc.Snapshot().Tasks[0].ID
+	active := awaitTask(t, svc, id, func(v application.TaskDTO) bool { return v.Completed >= 512<<10 })
+	source.disconnect()
+	end := awaitTask(t, svc, id, func(v application.TaskDTO) bool { return v.Status == "complete" })
+	got, err := os.ReadFile(end.Path)
+	if err != nil || end.MirrorSource != mirror.URL+"/file" || end.Path == active.Path || !bytes.Equal(got, data) {
+		t.Fatalf("unsafe mirror fallback: %+v %v", end, err)
+	}
+	if _, err := os.Stat(active.Path + ".aria2"); err != nil {
+		t.Fatal("lost original checkpoint", err)
+	}
+}

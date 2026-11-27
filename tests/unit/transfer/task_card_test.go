@@ -303,3 +303,30 @@ func TestRenderCardMaterialFollowsTransferStatus(t *testing.T) {
 		t.Errorf("failure did not change the card material: %v", next)
 	}
 }
+
+func TestRenderNetworkWaitKeepsProgressAndPauseInActiveQueue(t *testing.T) {
+	for _, reduced := range []bool{false, true} {
+		v := presentation.New(nil, presentation.Actions{})
+		v.Ready, v.Filter = true, "active"
+		v.Snapshot.Tasks = []application.TaskDTO{{ID: "archive", Name: "archive.zip", Status: "active", Completed: 40, Total: 100, Progress: .4, CanPause: true}}
+		scene := ui.NewTesterWith(v.Render, 900, 600, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: reduced, ReduceTransparency: true}})
+		scene.Advance(time.Second)
+		before, _ := scene.Find("暂停下载")
+		v.Snapshot.Tasks[0].Status = "waiting_network"
+		scene.Frame()
+		scene.Advance(90 * time.Millisecond)
+		if mid, ok := scene.Find("暂停下载"); !ok || mid != before || !scene.HasText("40%") {
+			t.Fatalf("pause or checkpoint moved while waiting: %v", scene.Texts())
+		}
+		scene.Advance(time.Second)
+		if !scene.HasText("等待网络") {
+			t.Fatalf("missing network status: %v", scene.Texts())
+		}
+		v.Snapshot.Tasks[0].Status = "active"
+		scene.Frame()
+		scene.Advance(time.Second)
+		if !scene.HasText("下载中") || !scene.HasText("40%") {
+			t.Fatal("resume lost its card or progress")
+		}
+	}
+}

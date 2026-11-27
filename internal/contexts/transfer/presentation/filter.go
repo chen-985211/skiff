@@ -23,7 +23,7 @@ func (v *View) filtered() []application.TaskDTO {
 	return tasks
 }
 func matches(t application.TaskDTO, filter string) bool {
-	return filter == "all" || t.Status == filter || (filter == "active" && t.Status == "waiting")
+	return filter == "all" || t.Status == filter || (filter == "active" && (t.Status == "waiting" || t.Status == "waiting_network"))
 }
 func (v *View) count(filter string) int {
 	n := 0
@@ -38,6 +38,8 @@ func statusText(c *ui.Context, status string) string {
 	switch status {
 	case "active":
 		return tr(c, "task.downloading")
+	case "waiting_network":
+		return tr(c, "task.waitingNetwork")
 	case "waiting":
 		return tr(c, "task.waiting")
 	case "paused":

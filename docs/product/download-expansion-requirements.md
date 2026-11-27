@@ -1,6 +1,6 @@
 # Skiff 下载功能扩展需求
 
-以下五项按开发优先级排列。第 1 项已实现，第 2 至 5 项待开发。前两项补全桌面端的 HTTP/HTTPS 下载流程。后三项作为独立扩展，先支持浏览器发送任务，再支持网页视频和跨设备下载。下载引擎继续独立分发。基础能力见[普通文件下载目标](file-download-goals.md)。
+以下五项按开发优先级排列。第 1、2 项已实现，第 3 至 5 项待开发。前两项补全桌面端的 HTTP/HTTPS 下载流程。后三项作为独立扩展，先支持浏览器发送任务，再支持网页视频和跨设备下载。下载引擎继续独立分发。基础能力见[普通文件下载目标](file-download-goals.md)。
 
 ## 1. 网页附件批量下载
 
@@ -17,6 +17,8 @@
 - **竞品做法**　AB Download Manager 提供自动重试失败任务的选项。XDM 保留部分文件，在服务器允许续传时从断点继续；链接或登录状态过期时提示更新来源。[AB Download Manager 更新记录](https://github.com/amir1376/ab-download-manager/blob/master/CHANGELOG.md) · [XDM 恢复下载说明](https://xtremedownloadmanager.com/help/resume-broken-download/)
 - **Skiff 可以怎么改**　沿用现有断点续传和远端文件版本检查。下载中失去网络时显示「等待网络」，联网后自动继续原先正在下载的任务。用户在等待期间手动暂停，即取消该任务的自动恢复。遇到需要重新登录、远端文件已变化或服务器拒绝续传时，保留部分文件并说明下一步操作。
 - **验收场景**　一个任务正在下载，另一个已手动暂停。断网十分钟再联网，支持续传且内容未变的下载自动从原进度继续，手动暂停的任务保持暂停。
+
+本机验收使用独立的 aria2 进程，关闭 HTTP 测试服务及现有连接，十分钟后在同一地址重新提供文件。测试核对续传请求的起点、最终文件内容，以及断网前和等待期间手动暂停的两个任务的请求数。可运行 `go test -count=1 -tags integration ./tests/integration/transfer -run '^TestNetworkRecoveryKeepsManualPauses$' -v -timeout 13m -skiff.outage=10m` 复验。[验收测试](../../tests/integration/transfer/network_recovery_test.go)
 
 ## 3. 从浏览器一键交给 Skiff
 

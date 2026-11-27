@@ -44,6 +44,7 @@ https://github.com/user-attachments/assets/52e5421b-7dac-4763-a994-52b8a602be83
 ### Tasks and controls
 
 - Task cards show progress, speed, and failure details. Select a filename to see its source and local path. Select the folder in the lower-left corner to open the download folder.
+- Interrupted HTTP/HTTPS downloads show **Waiting for network** and resume from their checkpoint when the source is reachable again. Pausing a task cancels automatic recovery.
 - Pause, resume, or retry tasks. Filter by status, name, or link to pause or resume tasks in bulk. Unfinished downloads return paused after a restart. Removing a task keeps the files on disk.
 - Press `⌘N` or `Ctrl+N` to create a download and `⌘F` or `Ctrl+F` to search. Reopen the download form in the same session to continue editing its links and destination.
 - Speed limits, BT options, and settings share the same dropdown. Use ↑ or ↓ to move the highlight, Enter to confirm, and Esc to close. The highlight follows quick changes and moves instantly with the system's reduced-motion preference. Adjust the theme and background glow under **Settings → Appearance**.

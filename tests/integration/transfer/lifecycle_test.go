@@ -123,7 +123,11 @@ func (w slowWriter) Write(p []byte) (int, error) {
 }
 func awaitTask(t *testing.T, s *application.Service, id string, accept func(application.TaskDTO) bool) application.TaskDTO {
 	t.Helper()
-	deadline := time.NewTimer(12 * time.Second)
+	return awaitTaskWithin(t, s, id, 12*time.Second, accept)
+}
+func awaitTaskWithin(t *testing.T, s *application.Service, id string, timeout time.Duration, accept func(application.TaskDTO) bool) application.TaskDTO {
+	t.Helper()
+	deadline := time.NewTimer(timeout)
 	defer deadline.Stop()
 	ticker := time.NewTicker(30 * time.Millisecond)
 	defer ticker.Stop()
@@ -235,6 +239,7 @@ func TestRealHTTPFailureCanRetrySuccessfully(t *testing.T) {
 		status        int
 	}{
 		{"/missing", string(application.ErrDownloadNotFound), http.StatusNotFound},
+		{"/forbidden", string(application.ErrDownloadAuthorization), http.StatusForbidden},
 		{"/gone", string(application.ErrDownloadNotFound), http.StatusGone},
 		{"/unavailable", application.FailureSourceUnavailable, http.StatusServiceUnavailable},
 	}

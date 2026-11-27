@@ -376,6 +376,7 @@
   "task.sourceUnverified": "无法确认远端文件版本。已保留部分文件，可从头下载",
   "task.unknownSize": "文件大小未知",
   "task.waiting": "等待中",
+  "task.waitingNetwork": "等待网络",
   "workspace.active": "正在下载",
   "workspace.activeEmpty": "当前没有正在下载的任务",
   "workspace.all": "全部任务",

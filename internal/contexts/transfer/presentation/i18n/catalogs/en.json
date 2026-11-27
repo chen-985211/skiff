@@ -376,6 +376,7 @@
   "task.sourceUnverified": "The remote file version could not be verified. Your partial file was kept. You can start over.",
   "task.unknownSize": "Unknown file size",
   "task.waiting": "Queued",
+  "task.waitingNetwork": "Waiting for network",
   "workspace.active": "Downloading",
   "workspace.activeEmpty": "No active downloads",
   "workspace.all": "All Tasks",

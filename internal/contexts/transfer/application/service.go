@@ -55,6 +55,7 @@ type Observation struct {
 	Seeding                       bool
 	LocalRoute                    bool
 	HTTPRejected                  bool
+	NetworkInterrupted            bool
 	NextInQueue                   bool
 	Connections                   int
 	ID, Status, Name, Path, Error string
@@ -67,6 +68,8 @@ type Engine interface {
 	SetDownloadLimit(context.Context, string, int64) error
 	ProtectCheckpoints(context.Context, string, []OutputCandidate) (map[string]string, error)
 	SetConcurrency(context.Context, int) error
+	// ProbeResume returns (false, nil) while the source is unreachable, or a task failure on a definitive refusal.
+	ProbeResume(ctx context.Context, spec TransferSpec, completed, total int64) (bool, error)
 	HasPartial(context.Context, domain.Record) (bool, error)
 	InspectRequest(context.Context, TransferSpec, bool) (SourceInfo, error)
 	Enqueue(context.Context, TransferSpec) error
@@ -112,6 +115,7 @@ type Snapshot struct {
 // Service is the single serialized entry point for download intent and progress.
 // Call it from workers, never from the UI thread.
 type Service struct {
+	networkWait        map[string]*networkWait
 	readAttachments    AttachmentReader
 	subscriptions      map[string]BTSubscription
 	subscriptionMu     sync.Mutex
@@ -130,7 +134,7 @@ type Service struct {
 type ServiceOption func(*Service)
 
 func New(engine Engine, repo Repository, directory string, nextID func() string, options ...ServiceOption) *Service {
-	s := &Service{engine: engine, repo: repo, directory: directory, nextID: nextID}
+	s := &Service{engine: engine, repo: repo, directory: directory, nextID: nextID, networkWait: make(map[string]*networkWait)}
 	for _, option := range options {
 		option(s)
 	}
@@ -185,6 +189,7 @@ func (s *Service) Open(ctx context.Context) error {
 		s.directory = state.Directory
 	}
 	s.tasks = nil
+	clear(s.networkWait)
 	for _, record := range state.Tasks {
 		s.tasks = append(s.tasks, domain.Restore(record))
 	}
@@ -209,8 +214,8 @@ func (s *Service) Open(ctx context.Context) error {
 			}
 			continue
 		}
-		if o, ok := found[r.ID]; ok && (r.Headers != "" || o.LocalRoute) {
-			// Loopback credential routes have fresh capabilities each launch.
+		if o, ok := found[r.ID]; ok && (r.Headers != "" || o.LocalRoute || r.Status == domain.WaitingNetwork) {
+			// Recreate expired loopback routes and interrupted transfers in the paused startup queue.
 			if err := s.engine.Execute(ctx, r.ID, Remove); err != nil {
 				return err
 			}
@@ -289,6 +294,15 @@ func (s *Service) execute(ctx context.Context, index int, command Command) error
 	}
 	r := task.Record()
 	id := r.ID
+	if r.Status == domain.WaitingNetwork && command == Pause {
+		// Materialize a paused engine entry so a later manual resume uses the same checkpoint.
+		if err := s.enqueue(ctx, transferSpec(r, true)); err != nil {
+			return err
+		}
+		delete(s.networkWait, id)
+		task.Mark(domain.Paused, "")
+		return s.persist(ctx)
+	}
 	if command == Prioritize {
 		return s.engine.Execute(ctx, id, Prioritize)
 	}
@@ -354,6 +368,7 @@ func (s *Service) execute(ctx context.Context, index int, command Command) error
 		case Resume:
 			task.Mark(domain.Waiting, "")
 		case Remove:
+			delete(s.networkWait, id)
 			s.tasks = slices.Delete(s.tasks, index, index+1)
 		}
 	}
@@ -383,6 +398,9 @@ func (s *Service) Refresh(ctx context.Context) error {
 				return err
 			}
 		}
+	}
+	if err == nil {
+		err = s.recoverNetwork(ctx)
 	}
 	if err != nil || len(rejected) == 0 {
 		return err
@@ -434,6 +452,15 @@ func (s *Service) refresh(ctx context.Context) ([]domain.Record, error) {
 			before := s.tasks[i].Record()
 			if before.Status == domain.Failed && s.tasks[i].ResumeBlocked() {
 				continue
+			}
+			if o.NetworkInterrupted && o.Status == "error" && (before.Status == domain.Active || before.Status == domain.Waiting) &&
+				(strings.HasPrefix(before.URL, "http://") || strings.HasPrefix(before.URL, "https://")) && before.TorrentHash == "" {
+				// Remove the stopped RPC result only. The data and control file belong to the task.
+				if err := s.engine.Execute(ctx, before.ID, Remove); err != nil {
+					return nil, err
+				}
+				o.Status, o.Error, o.Failure = string(domain.WaitingNetwork), "", ""
+				s.networkWait[before.ID] = &networkWait{delay: time.Second, next: time.Now().Add(time.Second)}
 			}
 			apply(&s.tasks[i], o)
 			after := s.tasks[i].Record()

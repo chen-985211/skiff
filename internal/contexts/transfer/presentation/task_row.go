@@ -142,7 +142,7 @@ func taskColor(p palette, status string) ui.Color {
 		return p.complete
 	case "paused":
 		return p.paused
-	case "waiting":
+	case "waiting", "waiting_network":
 		return p.waiting
 	case "error":
 		return p.muted

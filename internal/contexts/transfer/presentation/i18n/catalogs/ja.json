@@ -376,6 +376,7 @@
   "task.sourceUnverified": "ダウンロード元のファイルのバージョンを確認できませんでした。途中のファイルは保持されています。最初からダウンロードできます",
   "task.unknownSize": "ファイルサイズ不明",
   "task.waiting": "待機中",
+  "task.waitingNetwork": "ネットワークの復旧待ち",
   "workspace.active": "ダウンロード中",
   "workspace.activeEmpty": "ダウンロード中のタスクはありません",
   "workspace.all": "すべてのタスク",

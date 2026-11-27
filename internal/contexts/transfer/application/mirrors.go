@@ -44,24 +44,55 @@ func canFallBackToMirror(failure string) bool {
 	}
 }
 
-func (s *Service) tryMirror(ctx context.Context, r domain.Record) error {
-	next, rest, _ := strings.Cut(r.Mirrors, "\n")
+type mirrorCandidate struct {
+	url, remaining string
+	info           SourceInfo
+}
+
+func mirrorRequest(r domain.Record, next string) TransferSpec {
 	spec := transferSpec(r, false)
 	spec.URL = next
 	if !sameOrigin(r.URL, next) {
 		spec.Headers = ""
 	}
-	info, _ := s.engine.InspectRequest(ctx, spec, false)
+	return spec
+}
+
+// Keep unavailable alternatives in the queue during an outage. Only switch
+// once an alternative responds with metadata for an actual resource.
+func (s *Service) reachableMirror(ctx context.Context, r domain.Record) mirrorCandidate {
+	urls := strings.Split(r.Mirrors, "\n")
+	specs := make([]TransferSpec, len(urls))
+	for i, u := range urls {
+		specs[i] = mirrorRequest(r, u)
+	}
+	for i, info := range s.inspectBatch(ctx, specs, false) {
+		if info.Resource != "" {
+			return mirrorCandidate{urls[i], strings.Join(urls[i+1:], "\n"), info}
+		}
+	}
+	return mirrorCandidate{}
+}
+
+func (s *Service) tryMirror(ctx context.Context, r domain.Record) error {
+	next, rest, _ := strings.Cut(r.Mirrors, "\n")
+	info, _ := s.engine.InspectRequest(ctx, mirrorRequest(r, next), false)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	i := slices.IndexFunc(s.tasks, func(t domain.Task) bool { return t.Record() == r })
 	if i < 0 {
 		return nil
 	}
-	task := &s.tasks[i]
+	return s.useMirror(ctx, &s.tasks[i], mirrorCandidate{next, rest, info})
+}
+
+// Caller holds the queue lock and has checked the task is still eligible.
+func (s *Service) useMirror(ctx context.Context, task *domain.Task, mirror mirrorCandidate) error {
+	r := task.Record()
+	info := mirror.info
 	previous := *task
 	if r.Digest != "" && info.Digest != "" && r.Digest != info.Digest {
-		task.SkipMirror(rest)
+		task.SkipMirror(mirror.remaining)
 		if err := s.persist(ctx); err != nil {
 			*task = previous
 			return err
@@ -83,11 +114,12 @@ func (s *Service) tryMirror(ctx context.Context, r domain.Record) error {
 	} else if r.OutputName == "" {
 		task.SetOutputName(filepath.Base(r.Name))
 	}
-	task.UseMirror(next, rest, info.SourceVersion)
+	task.UseMirror(mirror.url, mirror.remaining, info.SourceVersion)
 	if err := s.persist(ctx); err != nil {
 		*task = previous
 		return err
 	}
+	delete(s.networkWait, r.ID)
 	if err := s.enqueue(ctx, transferSpec(task.Record(), false)); err != nil {
 		task.MarkFailure(CodeOf(err), err.Error())
 		return s.persist(ctx)

@@ -119,6 +119,9 @@ func (g *downloadRoutes) serve(w http.ResponseWriter, r *http.Request) {
 		if r.Context().Err() == nil {
 			if errors.Is(err, application.ErrTooManyRedirects) {
 				redirectAtLimit(w, r)
+			} else if connectionInterrupted(err) {
+				// Preserve a transport interruption across the loopback hop.
+				panic(http.ErrAbortHandler)
 			} else {
 				http.Error(w, "source unavailable", 502)
 			}

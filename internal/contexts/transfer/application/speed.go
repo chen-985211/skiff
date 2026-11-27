@@ -26,7 +26,7 @@ func (s *Service) SetDownloadLimit(ctx context.Context, id string, rate int64) e
 		task = &s.tasks[i]
 		r := task.Record()
 		previous = r.DownloadLimit
-		running = r.Status != domain.Failed && r.Status != domain.Complete
+		running = r.Status != domain.Failed && r.Status != domain.Complete && r.Status != domain.WaitingNetwork
 	}
 	if running {
 		if err := s.engine.SetDownloadLimit(ctx, id, rate); err != nil {
