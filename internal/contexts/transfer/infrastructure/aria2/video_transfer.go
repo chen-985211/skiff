@@ -120,9 +120,16 @@ func (c *Client) mediaCache(id string) string {
 }
 func (c *Client) DiscardMedia(id string) error {
 	if dir := c.mediaCache(id); dir != "" {
+		c.routes.remove(id)
 		c.media.mu.Lock()
+		pieces := c.media.pieces[dir]
 		delete(c.media.pieces, dir)
 		c.media.mu.Unlock()
+		// An already dispatched request may be finishing a version or subtitle write.
+		if pieces != nil {
+			pieces.mu.Lock()
+			defer pieces.mu.Unlock()
+		}
 		return os.RemoveAll(dir)
 	}
 	return nil

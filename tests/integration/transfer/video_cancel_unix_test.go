@@ -106,3 +106,59 @@ func TestCancelWhilePreparingCachedVideoTrack(t *testing.T) {
 		})
 	}
 }
+
+func TestRemovalWaitsForInFlightPieceWriter(t *testing.T) {
+	t.Parallel()
+	svc, _, state := downloadServiceWithClient(t)
+	const id = "0000000000000001"
+	pieces := filepath.Join(state, "media", id, "pieces")
+	if err := os.MkdirAll(pieces, 0700); err != nil {
+		t.Fatal(err)
+	}
+	// Pause the route inside its current piece operation while it reads a cached part.
+	fifo := filepath.Join(pieces, "0-0")
+	if err := unix.Mkfifo(fifo, 0600); err != nil {
+		t.Fatal(err)
+	}
+	const address = "http://127.0.0.1/clip"
+	f := application.VideoFormat{URL: address + ".m3u8", Extension: "mp4", Plan: &application.MediaPlan{Tracks: [][]string{{address + "1.ts", address + "2.ts"}}}}
+	if _, err := svc.AddVideos(t.Context(), []application.VideoSelection{{Title: "Clip", Format: f}}, svc.Snapshot().Directory, 0, application.NetworkSettings{}); err != nil {
+		t.Fatal(err)
+	}
+	var writer *os.File
+	for until := time.Now().Add(8 * time.Second); time.Now().Before(until); {
+		var err error
+		writer, err = os.OpenFile(fifo, os.O_WRONLY|unix.O_NONBLOCK, 0)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, unix.ENXIO) {
+			t.Fatal(err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if writer == nil {
+		t.Fatal("route did not start its piece operation")
+	}
+	defer writer.Close()
+	done := make(chan error, 1)
+	go func() { done <- svc.Execute(t.Context(), id, application.Remove) }()
+	// The engine cannot finish deleting while the old route still owns its files.
+	select {
+	case err := <-done:
+		t.Fatalf("deletion returned with an in-flight piece writer: %v", err)
+	case <-time.After(400 * time.Millisecond):
+	}
+	writer.Close()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("removal did not finish after releasing the writer")
+	}
+	if _, err := os.Stat(filepath.Dir(pieces)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("cache survived completed removal", err)
+	}
+}
