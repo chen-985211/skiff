@@ -21,17 +21,18 @@ import (
 )
 
 type mediaJob struct {
-	awaitingName bool
-	checking     bool
-	legacyOutput string
-	outMicros    atomic.Int64
-	spec         application.TransferSpec
-	dir          string
-	pieces       *mediaPieces
-	paused       bool
-	cancel       context.CancelFunc
-	done         chan struct{}
-	result       *application.Observation
+	subtitleSuffixes atomic.Pointer[[]string]
+	awaitingName     bool
+	checking         bool
+	legacyOutput     string
+	outMicros        atomic.Int64
+	spec             application.TransferSpec
+	dir              string
+	pieces           *mediaPieces
+	paused           bool
+	cancel           context.CancelFunc
+	done             chan struct{}
+	result           *application.Observation
 }
 type mediaJobs struct {
 	checks chan struct{}
@@ -96,6 +97,7 @@ func (c *Client) enqueueMedia(ctx context.Context, s application.TransferSpec) e
 		}
 	}
 	j := &mediaJob{spec: s, dir: cache, paused: s.Paused, awaitingName: s.SubtitleOwnerID != ""}
+	j.subtitleSuffixes.Store(&s.SubtitleSuffixes)
 	receipt, err := readOutputReceipt(j)
 	if err != nil {
 		return err

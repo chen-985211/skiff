@@ -490,6 +490,9 @@ func (s *Service) removeTask(ctx context.Context, index int) error {
 		s.tasks = slices.Insert(s.tasks, index, task)
 		return err
 	}
+	if r.SubtitleOwnerID != "" {
+		s.updateSubtitleSuffixes(r.SubtitleOwnerID, r.Directory)
+	}
 	delete(s.completedMedia, r.ID)
 	delete(s.recheckMedia, r.ID)
 	return nil

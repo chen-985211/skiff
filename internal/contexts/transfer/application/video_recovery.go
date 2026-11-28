@@ -200,3 +200,24 @@ func (s *Service) bindSubtitleNames() {
 		}
 	}
 }
+
+// Caller holds the queue lock. Only sidecars in the same directory can collide
+// with the group currently being named on that volume.
+func (s *Service) subtitleSuffixes(ownerID, dir string) []string {
+	var suffixes []string
+	for _, task := range s.tasks {
+		r := task.Record()
+		if r.SubtitleOwnerID == ownerID && r.Directory == dir && !r.RemovalPending && !slices.Contains(suffixes, r.SubtitleSuffix) {
+			suffixes = append(suffixes, r.SubtitleSuffix)
+		}
+	}
+	return suffixes
+}
+
+func (s *Service) updateSubtitleSuffixes(ownerID, dir string) {
+	if publisher, ok := s.engine.(interface {
+		SetSubtitleSuffixes(string, string, []string)
+	}); ok {
+		publisher.SetSubtitleSuffixes(ownerID, dir, s.subtitleSuffixes(ownerID, dir))
+	}
+}

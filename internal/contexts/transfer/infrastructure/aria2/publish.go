@@ -218,7 +218,7 @@ func publishMediaOutput(ctx context.Context, j *mediaJob, tmp string) (string, e
 		if i > 0 {
 			out = fmt.Sprintf("%s.%d%s", strings.TrimSuffix(base, ext), i, ext)
 		}
-		taken, err := mediaNameOccupied(out, j.spec.SubtitleSuffixes)
+		taken, err := mediaNameOccupied(out, *j.subtitleSuffixes.Load())
 		if err != nil {
 			return "", downloadDirectoryError(err)
 		}

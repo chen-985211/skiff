@@ -10,6 +10,15 @@ import (
 	"path/filepath"
 )
 
+// Replace the immutable list read by the publisher when it chooses a group name.
+func (c *Client) SetSubtitleSuffixes(id, dir string, suffixes []string) {
+	c.media.mu.Lock()
+	defer c.media.mu.Unlock()
+	if owner := c.media.jobs[id]; owner != nil && owner.spec.Directory == dir {
+		owner.subtitleSuffixes.Store(&suffixes)
+	}
+}
+
 // Owner downloads and sidecars can run concurrently; only publication needs
 // the movie's final stem. A receipt check already in flight gets the next poll.
 func (c *Client) BindSubtitleName(id, name string) {

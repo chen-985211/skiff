@@ -188,13 +188,10 @@ func (s *Service) TorrentDetails(ctx context.Context, id string) (BTDetails, err
 	return api.ReadTorrentDetails(ctx, id, hash)
 }
 func (s *Service) enqueue(ctx context.Context, spec TransferSpec) error {
-	if spec.Media != nil && spec.SubtitleOwnerID == "" {
-		for _, task := range s.tasks {
-			r := task.Record()
-			if r.SubtitleOwnerID == spec.ID {
-				spec.SubtitleSuffixes = append(spec.SubtitleSuffixes, r.SubtitleSuffix)
-			}
-		}
+	if spec.SubtitleOwnerID != "" {
+		s.updateSubtitleSuffixes(spec.SubtitleOwnerID, spec.Directory)
+	} else if spec.Media != nil {
+		spec.SubtitleSuffixes = s.subtitleSuffixes(spec.ID, spec.Directory)
 	}
 	if spec.TorrentHash != "" {
 		spec.BT = s.preferences.BT
