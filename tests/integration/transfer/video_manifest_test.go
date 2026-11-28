@@ -212,3 +212,21 @@ func TestHLSStandaloneAudioVariant(t *testing.T) {
 		t.Fatalf("unexpected streams %q", streams)
 	}
 }
+
+func TestDamagedVideoSegmentReportsSourceError(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Encoding", "gzip")
+		fmt.Fprint(w, "invalid compressed segment")
+	}))
+	defer srv.Close()
+	svc := downloadService(t)
+	f := application.VideoFormat{URL: srv.URL + "/clip.m3u8", Extension: "mp4", Plan: &application.MediaPlan{Tracks: [][]string{{srv.URL + "/part.ts"}}}}
+	if _, err := svc.AddVideos(t.Context(), []application.VideoSelection{{Title: "Clip", Format: f}}, svc.Snapshot().Directory, 0, application.NetworkSettings{}); err != nil {
+		t.Fatal(err)
+	}
+	row := awaitTask(t, svc, svc.Snapshot().Tasks[0].ID, func(row application.TaskDTO) bool { return row.Status == "error" || row.Status == "waiting_network" })
+	if row.Failure != string(application.ErrVideoSource) || row.Status != "error" {
+		t.Fatalf("corrupt segment: %s %s", row.Status, row.Failure)
+	}
+}

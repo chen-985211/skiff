@@ -169,10 +169,7 @@ func (p *mediaPieces) fetchCaption(ctx context.Context, client *http.Client, add
 	stream := mediaProgressWriter{captionStream{w}, &p.bytes}
 	data, err := io.ReadAll(io.TeeReader(io.LimitReader(resp.Body, maxCaptionSegment+1), stream))
 	if err != nil {
-		if connectionInterrupted(err) || ctx.Err() != nil {
-			return 0, err
-		}
-		return 0, application.Wrap(application.ErrVideoSource, err)
+		return 0, err
 	}
 	if len(data) > maxCaptionSegment {
 		return 0, application.ErrAttachmentPageSize
