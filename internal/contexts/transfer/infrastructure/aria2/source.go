@@ -124,6 +124,9 @@ func responseVersion(resp *http.Response) domain.SourceVersion {
 // A crash or a quick pause can leave a checkpoint before the first progress poll.
 func (c *Client) HasPartial(ctx context.Context, r domain.Record) (bool, error) {
 	path := r.Path
+	if r.SubtitleOwnerID != "" && r.Media == nil {
+		path = filepath.Join(c.mediaCache(r.ID), "subtitle-source")
+	}
 	if path == "" {
 		var status ariaTask
 		err := c.call(ctx, "aria2.tellStatus", []any{r.ID, []string{"files", "completedLength"}}, &status)

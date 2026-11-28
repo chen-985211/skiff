@@ -172,6 +172,14 @@ func (s *Service) queueDownloads(ctx context.Context, inputs []downloadInput, re
 		task = domain.NewTask(s.nextID(), input.url, directory)
 		if input.group != "" {
 			task.SetMedia(input.plan, input.subtitleFor)
+			if input.subtitleFor != "" && opts.subtitleTaskID == "" {
+				for _, owner := range slices.Backward(pending[input.subtitleFor]) {
+					if owner.PageMedia && owner.SubtitleFor == "" {
+						task.BindSubtitle(owner.ID, strings.TrimPrefix(input.name, input.stem))
+						break
+					}
+				}
+			}
 			if input.plan == nil && input.sourcePage != "" {
 				task.SetMediaPage(input.sourcePage)
 			}

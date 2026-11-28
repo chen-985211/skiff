@@ -1,0 +1,41 @@
+package aria2
+
+import (
+	"context"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+)
+
+// Owner downloads and sidecars can run concurrently; only publication needs
+// the movie's final stem. A receipt check already in flight gets the next poll.
+func (c *Client) BindSubtitleName(id, name string) {
+	c.media.mu.Lock()
+	defer c.media.mu.Unlock()
+	if j := c.media.jobs[id]; j != nil && j.awaitingName && !j.checking {
+		j.spec.OutputName = name
+		j.awaitingName = false
+	}
+}
+
+func publishDirectSubtitle(ctx context.Context, j *mediaJob) (string, error) {
+	src, err := os.Open(filepath.Join(j.dir, "subtitle-source"))
+	if err != nil {
+		return "", downloadDirectoryError(err)
+	}
+	defer src.Close()
+	if err := os.MkdirAll(j.spec.Directory, 0755); err != nil {
+		return "", downloadDirectoryError(err)
+	}
+	tmp, err := createTargetScratch(j)
+	if err != nil {
+		return "", downloadDirectoryError(err)
+	}
+	defer cleanTargetScratch(j.dir)
+	_, err = io.Copy(tmp, cancellableReader{src, ctx})
+	if err := errors.Join(err, tmp.Close()); err != nil {
+		return "", downloadDirectoryError(err)
+	}
+	return publishMediaOutput(ctx, j, tmp.Name())
+}

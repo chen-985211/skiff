@@ -218,10 +218,12 @@ func publishMediaOutput(ctx context.Context, j *mediaJob, tmp string) (string, e
 		if i > 0 {
 			out = fmt.Sprintf("%s.%d%s", strings.TrimSuffix(base, ext), i, ext)
 		}
-		if _, err := os.Lstat(out); err == nil {
-			continue
-		} else if !errors.Is(err, os.ErrNotExist) {
+		taken, err := mediaNameOccupied(out, j.spec.SubtitleSuffixes)
+		if err != nil {
 			return "", downloadDirectoryError(err)
+		}
+		if taken {
+			continue
 		}
 		intent.Name = filepath.Base(out)
 		if err = intent.save(j.dir, "publishing.json"); err != nil {
@@ -234,4 +236,25 @@ func publishMediaOutput(ctx context.Context, j *mediaJob, tmp string) (string, e
 		}
 		return intent.confirm(j)
 	}
+}
+
+func mediaNameOccupied(path string, suffixes []string) (bool, error) {
+	stem := strings.TrimSuffix(path, filepath.Ext(path))
+	candidates := []string{path}
+	for _, suffix := range suffixes {
+		if !strings.HasPrefix(suffix, ".") || strings.ContainsAny(suffix, "/\\") {
+			return false, fs.ErrInvalid
+		}
+		candidates = append(candidates, stem+suffix)
+	}
+	for _, name := range candidates {
+		for _, file := range []string{name, name + ".aria2"} {
+			if _, err := os.Lstat(file); err == nil {
+				return true, nil
+			} else if !errors.Is(err, fs.ErrNotExist) {
+				return false, err
+			}
+		}
+	}
+	return false, nil
 }

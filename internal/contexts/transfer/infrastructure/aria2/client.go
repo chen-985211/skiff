@@ -13,12 +13,16 @@ import (
 )
 
 func (c *Client) Enqueue(ctx context.Context, s application.TransferSpec) error {
-	if s.Media != nil {
+	if s.Media != nil || s.SubtitleOwnerID != "" {
 		return c.enqueueMedia(ctx, s)
 	}
 	if s.TorrentHash != "" {
 		return c.enqueueTorrent(ctx, s)
 	}
+	return c.enqueueFile(ctx, s)
+}
+
+func (c *Client) enqueueFile(ctx context.Context, s application.TransferSpec) error {
 	if err := os.MkdirAll(s.Directory, 0755); err != nil {
 		return downloadDirectoryError(err)
 	}
@@ -57,6 +61,10 @@ func (c *Client) Enqueue(ctx context.Context, s application.TransferSpec) error 
 		}
 		options["allow-overwrite"] = "false"
 		options["auto-file-renaming"] = "true"
+	}
+	if s.SubtitleOwnerID != "" {
+		// The direct caption's fixed working file belongs to this private job.
+		options["allow-overwrite"], options["auto-file-renaming"] = "true", "false"
 	}
 	if strings.HasPrefix(s.URL, "http://") || strings.HasPrefix(s.URL, "https://") {
 		// Surface a broken connection to the queue; its recovery policy also respects manual pauses.

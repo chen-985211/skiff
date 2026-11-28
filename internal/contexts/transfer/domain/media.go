@@ -30,3 +30,10 @@ func (t *Task) SetMedia(plan *MediaPlan, subtitleFor string) {
 func (t *Task) SetSubtitleTarget(name string) { t.record.SubtitleTarget = name }
 
 func (t *Task) SetMediaPage(page string) { t.record.MediaPage = page }
+
+// BindSubtitle keeps repeated downloads of one URL tied to their own movie.
+func (t *Task) BindSubtitle(ownerID, suffix string) {
+	t.record.SubtitleOwnerID, t.record.SubtitleSuffix = ownerID, suffix
+}
+
+func (r Record) HasMediaCache() bool { return r.Media != nil || r.SubtitleOwnerID != "" }

@@ -34,6 +34,8 @@ type NetworkSettings = domain.NetworkSettings
 type DiskSettings = domain.DiskSettings
 type SeedPolicy = domain.SeedPolicy
 type TransferSpec struct {
+	SubtitleSuffixes           []string                                          `json:",omitempty"`
+	SubtitleOwnerID            string                                            `json:",omitempty"`
 	ConfirmSource              func(context.Context, domain.SourceVersion) error `json:"-"`
 	CheckpointResource         string
 	PageMedia                  bool
@@ -176,7 +178,7 @@ func transferSpec(r domain.Record, paused bool) TransferSpec {
 	if r.Completed > 0 && r.Media == nil && r.TorrentHash == "" {
 		checkpointResource = r.Version.Resource
 	}
-	return TransferSpec{CheckpointResource: checkpointResource, PageMedia: r.PageMedia, Media: r.Media, Seed: r.Seed, PeerLimit: r.PeerLimit, TorrentHash: r.TorrentHash, SelectedFiles: r.SelectedFiles, Network: r.Network, DownloadLimit: r.DownloadLimit, Digest: digest, Disk: r.Disk, Headers: headers, FTPUser: r.FTPUser, FTPPassword: r.FTPPassword, ID: r.ID, URL: source, Directory: r.Directory, OutputName: name, Version: r.Version, ConnectionLimit: r.ConnectionLimit, Paused: paused}
+	return TransferSpec{SubtitleOwnerID: r.SubtitleOwnerID, CheckpointResource: checkpointResource, PageMedia: r.PageMedia, Media: r.Media, Seed: r.Seed, PeerLimit: r.PeerLimit, TorrentHash: r.TorrentHash, SelectedFiles: r.SelectedFiles, Network: r.Network, DownloadLimit: r.DownloadLimit, Digest: digest, Disk: r.Disk, Headers: headers, FTPUser: r.FTPUser, FTPPassword: r.FTPPassword, ID: r.ID, URL: source, Directory: r.Directory, OutputName: name, Version: r.Version, ConnectionLimit: r.ConnectionLimit, Paused: paused}
 }
 func (s *Service) Open(ctx context.Context) error {
 	s.mu.Lock()
@@ -218,7 +220,7 @@ func (s *Service) Open(ctx context.Context) error {
 	}
 	for _, record := range state.Tasks {
 		s.tasks = append(s.tasks, domain.Restore(record))
-		if record.Status == domain.Complete && record.Media != nil && !record.RemovalPending {
+		if record.Status == domain.Complete && record.HasMediaCache() && !record.RemovalPending {
 			s.completedMedia[record.ID] = nil
 		}
 	}
@@ -258,7 +260,7 @@ func (s *Service) Open(ctx context.Context) error {
 			}
 			continue
 		}
-		if o, ok := found[r.ID]; ok && (r.Media != nil || r.Headers != "" || o.LocalRoute || o.DirectHTTP && r.TorrentHash == "" || r.Status == domain.WaitingNetwork) {
+		if o, ok := found[r.ID]; ok && (r.HasMediaCache() || r.Headers != "" || o.LocalRoute || o.DirectHTTP && r.TorrentHash == "" || r.Status == domain.WaitingNetwork) {
 			// Recreate expired loopback routes and interrupted transfers in the paused startup queue.
 			if err := s.engine.Execute(ctx, r.ID, Remove); err != nil {
 				return err
@@ -433,9 +435,12 @@ func (s *Service) execute(ctx context.Context, index int, command Command) error
 // Keep the record addressable until both the private cache and durable queue
 // have been updated. Removing an already-stopped engine entry is idempotent.
 func (s *Service) removeTask(ctx context.Context, index int) error {
+	if r := s.tasks[index].Record(); r.PageMedia && r.Status == domain.Complete && r.SubtitleFor == "" {
+		s.bindSubtitleNames()
+	}
 	task := s.tasks[index]
 	r := task.Record()
-	if r.Media != nil && !r.RemovalPending {
+	if r.HasMediaCache() && !r.RemovalPending {
 		s.tasks[index].BeginRemoval()
 		if err := s.persist(ctx); err != nil {
 			s.tasks[index] = task
@@ -454,7 +459,7 @@ func (s *Service) removeTask(ctx context.Context, index int) error {
 		return err
 	}
 	s.forgetNetworkWait(r.ID)
-	if r.Media != nil {
+	if r.HasMediaCache() {
 		if cache, ok := s.engine.(interface{ DiscardMedia(string) error }); ok {
 			if err := cache.DiscardMedia(r.ID); err != nil {
 				s.tasks[index].MarkFailure(ErrDirectoryUnavailable, err.Error())
@@ -548,6 +553,7 @@ func (s *Service) refresh(ctx context.Context) ([]domain.Record, error) {
 		}
 	}
 	clear(s.recheckMedia)
+	s.bindSubtitleNames()
 	observations, err := s.engine.Observe(ctx)
 	if err != nil {
 		return nil, err
@@ -581,7 +587,7 @@ func (s *Service) refresh(ctx context.Context) ([]domain.Record, error) {
 			}
 			apply(&s.tasks[i], o)
 			after := s.tasks[i].Record()
-			if after.Media != nil && after.Status == domain.Complete && before.Status != domain.Complete {
+			if after.HasMediaCache() && after.Status == domain.Complete && before.Status != domain.Complete {
 				s.completedMedia[after.ID] = nil
 				previousMedia[i] = beforeTask
 			}

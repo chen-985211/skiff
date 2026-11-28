@@ -46,6 +46,12 @@ func (s *Service) subtitleOwner(r domain.Record, stem string) domain.Record {
 		if r.SubtitleFor != "" && owner.URL != r.SubtitleFor {
 			continue
 		}
+		if r.SubtitleOwnerID != "" {
+			if r.SubtitleOwnerID == owner.ID {
+				return owner
+			}
+			continue
+		}
 		if stem == stemOf(owner.OutputName) || stem == stemOf(owner.Name) {
 			return owner
 		}
@@ -149,4 +155,41 @@ func (s *Service) bindRecoveredSubtitles(id string, inputs []downloadInput) erro
 		return nil
 	}
 	return ErrCommandUnavailable
+}
+
+// Bind the public sidecar name only after the movie's completion is durable.
+// A removed movie leaves the separately requested subtitle at its reserved name.
+func (s *Service) bindSubtitleNames() {
+	binder, ok := s.engine.(interface{ BindSubtitleName(string, string) })
+	if !ok {
+		return
+	}
+	var pending []int
+	owners := make(map[string]domain.Record)
+	for i, task := range s.tasks {
+		r := task.Record()
+		if r.SubtitleOwnerID != "" && r.Status != domain.Complete && !r.RemovalPending {
+			pending = append(pending, i)
+		}
+		if r.PageMedia && r.SubtitleFor == "" {
+			owners[r.ID] = r
+		}
+	}
+	for _, i := range pending {
+		sub := s.tasks[i].Record()
+		name := sub.OutputName
+		if owner, exists := owners[sub.SubtitleOwnerID]; exists {
+			if owner.Status != domain.Complete || owner.Path == "" {
+				continue
+			}
+			name = stemOf(filepath.Base(owner.Path)) + sub.SubtitleSuffix
+		}
+		if validOutputName(name) {
+			if name != sub.OutputName {
+				s.tasks[i].SetOutputName(name)
+				s.dirty = true
+			}
+			binder.BindSubtitleName(sub.ID, name)
+		}
+	}
 }

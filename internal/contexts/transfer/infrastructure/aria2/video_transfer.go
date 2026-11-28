@@ -19,6 +19,7 @@ import (
 )
 
 type mediaJob struct {
+	awaitingName bool
 	checking     bool
 	legacyOutput string
 	outMicros    atomic.Int64
@@ -92,7 +93,7 @@ func (c *Client) enqueueMedia(ctx context.Context, s application.TransferSpec) e
 			}
 		}
 	}
-	j := &mediaJob{spec: s, dir: cache, paused: s.Paused}
+	j := &mediaJob{spec: s, dir: cache, paused: s.Paused, awaitingName: s.SubtitleOwnerID != ""}
 	receipt, err := readOutputReceipt(j)
 	if err != nil {
 		return err
@@ -149,6 +150,10 @@ func (c *Client) RecheckMedia(id string) {
 func (c *Client) prepareMedia(ctx context.Context, j *mediaJob) (bool, error) {
 	cache, s := j.dir, j.spec
 	if ready, err := os.Stat(filepath.Join(cache, "ready")); errors.Is(err, os.ErrNotExist) {
+		if s.Media == nil {
+			s.Directory, s.OutputName = cache, "subtitle-source"
+			return true, c.enqueueFile(ctx, s)
+		}
 		j.pieces, err = c.media.openPieces(cache)
 		if err != nil {
 			return false, downloadDirectoryError(err)
@@ -170,7 +175,7 @@ func (c *Client) prepareMedia(ctx context.Context, j *mediaJob) (bool, error) {
 		return true, nil
 	} else if err != nil {
 		return false, downloadDirectoryError(err)
-	} else if ready.Size() == 0 {
+	} else if ready.Size() == 0 && s.Media != nil {
 		j.pieces = &mediaPieces{dir: filepath.Join(cache, "pieces")}
 	}
 	return false, nil
@@ -226,7 +231,7 @@ func (c *Client) AcknowledgeMedia(id string) error {
 	c.media.mu.Lock()
 	delete(c.media.pieces, dir)
 	c.media.mu.Unlock()
-	return errors.Join(cleanTargetScratch(dir), os.RemoveAll(filepath.Join(dir, "ready")), os.RemoveAll(filepath.Join(dir, "pieces")), os.RemoveAll(filepath.Join(dir, "incoming.aria2")))
+	return errors.Join(cleanTargetScratch(dir), os.RemoveAll(filepath.Join(dir, "ready")), os.RemoveAll(filepath.Join(dir, "pieces")), os.RemoveAll(filepath.Join(dir, "incoming.aria2")), os.RemoveAll(filepath.Join(dir, "subtitle-source")), os.RemoveAll(filepath.Join(dir, "subtitle-source.aria2")))
 }
 func (c *Client) DiscardMedia(id string) error {
 	if dir := c.mediaCache(id); dir != "" {
@@ -316,11 +321,13 @@ func (g *mediaJobs) observe(all []application.Observation) []application.Observa
 		} else if _, err := os.Stat(ready); err == nil {
 			if j.paused {
 				o.Status = "paused"
+			} else if j.awaitingName {
+				o.Status = "waiting"
 			} else {
 				o.Status = "active"
 				o.Merging = true
 				o.MergeProgress = -1
-				if j.spec.Media.Seconds > 0 {
+				if j.spec.Media != nil && j.spec.Media.Seconds > 0 {
 					o.MergeProgress = min(1, float64(j.outMicros.Load())/(1e6*float64(j.spec.Media.Seconds)))
 				}
 				if j.done == nil {
@@ -373,6 +380,9 @@ func (g *mediaJobs) fail(id string, code application.ErrorCode) {
 func mergeMedia(ctx context.Context, j *mediaJob) (string, error) {
 	if published, err := recoverPublishedMedia(ctx, j); published != "" || err != nil {
 		return published, err
+	}
+	if j.spec.Media == nil {
+		return publishDirectSubtitle(ctx, j)
 	}
 	if j.spec.Media.WebVTT {
 		return publishCaptions(ctx, j)

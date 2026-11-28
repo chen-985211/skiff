@@ -71,6 +71,8 @@ type SeedPolicy struct {
 }
 
 type Record struct {
+	SubtitleOwnerID               string          `json:",omitempty"`
+	SubtitleSuffix                string          `json:",omitempty"`
 	DetachedPause                 bool            `json:",omitempty"`
 	MediaPage                     string          `json:",omitempty"`
 	SubtitleTarget                string          `json:",omitempty"`
@@ -154,7 +156,7 @@ func (t *Task) Observe(o Observation) {
 		t.connections = 0
 		t.record.Speed = 0
 	}
-	if o.Name != "" && t.record.OutputName == "" {
+	if o.Name != "" && (t.record.OutputName == "" || t.record.PageMedia && o.Status == Complete) {
 		t.record.Name = o.Name
 	}
 	if o.Path != "" {
