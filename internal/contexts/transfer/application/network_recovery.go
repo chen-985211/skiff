@@ -105,7 +105,7 @@ func (s *Service) checkNetwork(ctx context.Context, probe recoveryProbe) error {
 	if r.Mirrors != "" {
 		lookup.Go(func() { mirror = s.reachableMirror(ctx, r) })
 	}
-	ready, probeErr := s.engine.ProbeResume(ctx, transferSpec(r, false), r.Completed, r.Total)
+	result, probeErr := s.engine.ProbeResume(ctx, transferSpec(r, false), r.Completed, r.Total)
 	lookup.Wait()
 
 	s.mu.Lock()
@@ -124,9 +124,12 @@ func (s *Service) checkNetwork(ctx context.Context, probe recoveryProbe) error {
 	}
 	i := slices.IndexFunc(s.tasks, func(t domain.Task) bool { return t.Record().ID == id })
 	task := &s.tasks[i]
-	if !ready && probeErr == nil {
+	if !result.Ready && probeErr == nil {
 		wait.delay = min(2*wait.delay, 30*time.Second)
 		wait.next = time.Now().Add(wait.delay)
+		if result.RetryAt.After(wait.next) {
+			wait.next = result.RetryAt
+		}
 		if mirror.url != "" {
 			return s.useMirror(ctx, task, mirror, true)
 		}

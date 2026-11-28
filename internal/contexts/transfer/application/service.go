@@ -70,12 +70,17 @@ type Observation struct {
 }
 type OutputCandidate struct{ ID, Name, Group, Stem string }
 
+type ResumeProbe struct {
+	Ready   bool
+	RetryAt time.Time
+}
+
 type Engine interface {
 	SetDownloadLimit(context.Context, string, int64) error
 	ProtectCheckpoints(context.Context, string, []OutputCandidate) (map[string]string, error)
 	SetConcurrency(context.Context, int) error
-	// ProbeResume returns (false, nil) while the source is unreachable, or a task failure on a definitive refusal.
-	ProbeResume(ctx context.Context, spec TransferSpec, completed, total int64) (bool, error)
+	// ProbeResume supplies the next eligible probe time for temporary outages and an error for definitive refusals.
+	ProbeResume(ctx context.Context, spec TransferSpec, completed, total int64) (ResumeProbe, error)
 	HasPartial(context.Context, domain.Record) (bool, error)
 	InspectRequest(context.Context, TransferSpec, bool) (SourceInfo, error)
 	Enqueue(context.Context, TransferSpec) error

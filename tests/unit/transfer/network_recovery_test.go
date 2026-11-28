@@ -18,10 +18,10 @@ type delayedProbeEngine struct {
 	probing, online chan struct{}
 }
 
-func (e *delayedProbeEngine) ProbeResume(context.Context, application.TransferSpec, int64, int64) (bool, error) {
+func (e *delayedProbeEngine) ProbeResume(context.Context, application.TransferSpec, int64, int64) (application.ResumeProbe, error) {
 	close(e.probing)
 	<-e.online
-	return true, nil
+	return application.ResumeProbe{Ready: true}, nil
 }
 
 func TestUserActionSupersedesInFlightNetworkProbe(t *testing.T) {
@@ -81,8 +81,8 @@ type recoveringMirrors struct {
 	available map[string]string
 }
 
-func (e *recoveringMirrors) ProbeResume(context.Context, application.TransferSpec, int64, int64) (bool, error) {
-	return false, nil
+func (e *recoveringMirrors) ProbeResume(context.Context, application.TransferSpec, int64, int64) (application.ResumeProbe, error) {
+	return application.ResumeProbe{Ready: false}, nil
 }
 
 func (e *recoveringMirrors) InspectRequest(_ context.Context, spec application.TransferSpec, _ bool) (application.SourceInfo, error) {
@@ -151,8 +151,8 @@ func TestRecoveryKeepsTemporarilyUnavailableMirrors(t *testing.T) {
 
 type offlineQueueEngine struct{ fakeEngine }
 
-func (e *offlineQueueEngine) ProbeResume(_ context.Context, spec application.TransferSpec, _, _ int64) (bool, error) {
-	return spec.URL == "https://example.com/11", nil
+func (e *offlineQueueEngine) ProbeResume(_ context.Context, spec application.TransferSpec, _, _ int64) (application.ResumeProbe, error) {
+	return application.ResumeProbe{Ready: spec.URL == "https://example.com/11"}, nil
 }
 
 func TestRecoveryProbesOldestWaitingSourcesFirst(t *testing.T) {
@@ -196,7 +196,7 @@ type slowQueueEngine struct {
 	active, peak atomic.Int32
 }
 
-func (e *slowQueueEngine) ProbeResume(ctx context.Context, spec application.TransferSpec, _, _ int64) (bool, error) {
+func (e *slowQueueEngine) ProbeResume(ctx context.Context, spec application.TransferSpec, _, _ int64) (application.ResumeProbe, error) {
 	n := e.active.Add(1)
 	defer e.active.Add(-1)
 	for old := e.peak.Load(); old < n && !e.peak.CompareAndSwap(old, n); old = e.peak.Load() {
@@ -206,9 +206,9 @@ func (e *slowQueueEngine) ProbeResume(ctx context.Context, spec application.Tran
 		<-ctx.Done()
 	case "5":
 		close(e.ready)
-		return true, nil
+		return application.ResumeProbe{Ready: true}, nil
 	}
-	return false, nil
+	return application.ResumeProbe{Ready: false}, nil
 }
 
 func TestSlowProbeReleasesOtherSlotsAndStopsOnRemoval(t *testing.T) {

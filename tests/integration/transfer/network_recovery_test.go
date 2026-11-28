@@ -230,6 +230,7 @@ func TestNetworkRecoveryBeforeFirstByte(t *testing.T) {
 		t.Run(map[bool]string{false: "direct", true: "forwarded"}[headers != ""], func(t *testing.T) {
 			t.Parallel()
 			var onlineAgain atomic.Bool
+			var unavailableAt atomic.Int64
 			started := make(chan struct{}, 1)
 			source := recoverySource{handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("ETag", `"initial"`)
@@ -240,6 +241,14 @@ func TestNetworkRecoveryBeforeFirstByte(t *testing.T) {
 					}
 					<-r.Context().Done()
 					return
+				}
+				if onlineAgain.Load() && unavailableAt.CompareAndSwap(0, time.Now().UnixNano()) {
+					w.Header().Set("Retry-After", "3")
+					w.WriteHeader(http.StatusServiceUnavailable)
+					return
+				}
+				if last := unavailableAt.Load(); last != 0 && time.Since(time.Unix(0, last)) < 3*time.Second {
+					t.Error("probed again before Retry-After elapsed")
 				}
 				http.ServeContent(w, r, "first.bin", time.Time{}, bytes.NewReader([]byte("payload")))
 			})}
@@ -259,10 +268,10 @@ func TestNetworkRecoveryBeforeFirstByte(t *testing.T) {
 			awaitTask(t, svc, id, func(v application.TaskDTO) bool { return v.Status == "waiting_network" })
 			onlineAgain.Store(true)
 			source.connect(t)
-			end := awaitTask(t, svc, id, func(v application.TaskDTO) bool { return v.Status == "complete" })
+			end := awaitTask(t, svc, id, func(v application.TaskDTO) bool { return v.Status == "complete" || v.Status == "error" })
 			b, err := os.ReadFile(end.Path)
-			if err != nil || string(b) != "payload" {
-				t.Fatalf("fresh connection failed: %q %v", b, err)
+			if end.Status != "complete" || err != nil || string(b) != "payload" {
+				t.Fatalf("fresh connection failed: %s %q %v", end.Failure, b, err)
 			}
 		})
 	}
@@ -308,8 +317,8 @@ func TestSlowOnlineSourceCanPassRecoveryProbe(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	ready, err := client.ProbeResume(ctx, application.TransferSpec{URL: server.URL}, 4, 8)
-	if err != nil || !ready {
-		t.Fatalf("online slow source was treated as offline: %t, %v", ready, err)
+	if err != nil || !ready.Ready {
+		t.Fatalf("online slow source was treated as offline: %t, %v", ready.Ready, err)
 	}
 }
 

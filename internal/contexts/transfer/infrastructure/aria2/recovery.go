@@ -19,7 +19,7 @@ import (
 // Probe the original request path (including redirects, headers, proxy and DNS)
 // without writing to the partial file. aria2's checkpoint selects the actual
 // missing pieces, which need not form a contiguous suffix.
-func (c *Client) ProbeResume(ctx context.Context, s application.TransferSpec, completed, total int64) (bool, error) {
+func (c *Client) ProbeResume(ctx context.Context, s application.TransferSpec, completed, total int64) (application.ResumeProbe, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	address := s.URL
@@ -28,17 +28,17 @@ func (c *Client) ProbeResume(ctx context.Context, s application.TransferSpec, co
 		var err error
 		address, _, err = pieces.next(ctx, s.Media.Tracks)
 		if err != nil {
-			return false, err
+			return application.ResumeProbe{}, err
 		}
 		if address == "" {
-			return true, nil
+			return application.ResumeProbe{Ready: true}, nil
 		}
 		// Segments are committed whole. Probe the first missing object at its start.
 		completed, total = 0, 0
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
-		return false, domain.ErrorCode(domain.SourceUnavailable)
+		return application.ResumeProbe{}, domain.ErrorCode(domain.SourceUnavailable)
 	}
 	applyHeaders(req, s.Headers)
 	req.Header.Set("Accept-Encoding", "identity")
@@ -52,21 +52,23 @@ func (c *Client) ProbeResume(ctx context.Context, s application.TransferSpec, co
 	resp, err := sourceClient(s).Do(req)
 	if err != nil {
 		if connectionInterrupted(err) {
-			return false, nil
+			return application.ResumeProbe{}, nil
 		}
 		if errors.Is(err, application.ErrTooManyRedirects) {
-			return false, application.ErrTooManyRedirects
+			return application.ResumeProbe{}, application.ErrTooManyRedirects
 		}
-		return false, domain.ErrorCode(domain.SourceUnavailable)
+		return application.ResumeProbe{}, domain.ErrorCode(domain.SourceUnavailable)
 	}
 	defer resp.Body.Close()
 	switch resp.StatusCode {
+	case http.StatusRequestTimeout, http.StatusTooManyRequests, http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return application.ResumeProbe{RetryAt: retryAfter(resp.Header.Get("Retry-After"))}, nil
 	case http.StatusUnauthorized, http.StatusForbidden, http.StatusProxyAuthRequired:
-		return false, application.ErrDownloadAuthorization
+		return application.ResumeProbe{}, application.ErrDownloadAuthorization
 	case http.StatusPreconditionFailed:
-		return false, domain.ErrorCode(domain.SourceChanged)
+		return application.ResumeProbe{}, domain.ErrorCode(domain.SourceChanged)
 	case http.StatusNotFound, http.StatusGone:
-		return false, application.ErrDownloadNotFound
+		return application.ResumeProbe{}, application.ErrDownloadNotFound
 	case http.StatusOK, http.StatusPartialContent, http.StatusRequestedRangeNotSatisfiable:
 		rangeValue := resp.Header.Get("Content-Range")
 		size := resp.ContentLength
@@ -76,18 +78,26 @@ func (c *Client) ProbeResume(ctx context.Context, s application.TransferSpec, co
 		}
 		current := responseVersion(resp)
 		if completed > 0 && s.Version.Resource != "" && current.Resource != s.Version.Resource {
-			return false, domain.ErrorCode(domain.SourceChanged)
+			return application.ResumeProbe{}, domain.ErrorCode(domain.SourceChanged)
 		}
 		if s.Version.Changed(current) || completed > 0 && total > 0 && size > 0 && size != total {
-			return false, domain.ErrorCode(domain.SourceChanged)
+			return application.ResumeProbe{}, domain.ErrorCode(domain.SourceChanged)
 		}
 		if resp.StatusCode == http.StatusRequestedRangeNotSatisfiable || completed > 0 && (resp.StatusCode != http.StatusPartialContent || !strings.HasPrefix(rangeValue, "bytes "+offset+"-")) {
-			return false, domain.ErrorCode(domain.ResumeUnsupported)
+			return application.ResumeProbe{}, domain.ErrorCode(domain.ResumeUnsupported)
 		}
-		return true, nil
+		return application.ResumeProbe{Ready: true}, nil
 	default:
-		return false, application.Wrap(domain.ErrorCode(domain.SourceUnavailable), fmt.Errorf("HTTP %d", resp.StatusCode))
+		return application.ResumeProbe{}, application.Wrap(domain.ErrorCode(domain.SourceUnavailable), fmt.Errorf("HTTP %d", resp.StatusCode))
 	}
+}
+
+func retryAfter(value string) time.Time {
+	if seconds, err := strconv.ParseUint(value, 10, 32); err == nil {
+		return time.Now().Add(time.Duration(seconds) * time.Second)
+	}
+	date, _ := http.ParseTime(value)
+	return date
 }
 
 func connectionInterrupted(err error) bool {
