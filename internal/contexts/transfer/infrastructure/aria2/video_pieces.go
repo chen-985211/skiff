@@ -95,31 +95,41 @@ func (p *mediaPieces) serve(w http.ResponseWriter, r *http.Request, s applicatio
 	return err
 }
 
-func (p *mediaPieces) fetch(ctx context.Context, client *http.Client, address, name string, w io.Writer) (int64, error) {
+func openMediaSource(ctx context.Context, client *http.Client, address string) (io.ReadCloser, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
-		return 0, application.ErrVideoSource
+		return nil, application.ErrVideoSource
 	}
 	resp, err := client.Do(req)
 	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode == http.StatusOK {
+		return resp.Body, nil
+	}
+	resp.Body.Close()
+	switch resp.StatusCode {
+	case http.StatusUnauthorized, http.StatusForbidden, http.StatusProxyAuthRequired:
+		return nil, application.ErrDownloadAuthorization
+	case http.StatusNotFound, http.StatusGone:
+		return nil, application.ErrDownloadNotFound
+	default:
+		return nil, application.ErrVideoSource
+	}
+}
+
+func (p *mediaPieces) fetch(ctx context.Context, client *http.Client, address, name string, w io.Writer) (int64, error) {
+	body, err := openMediaSource(ctx, client, address)
+	if err != nil {
 		return 0, err
 	}
-	defer resp.Body.Close()
-	switch resp.StatusCode {
-	case http.StatusUnauthorized, http.StatusForbidden:
-		return 0, application.ErrDownloadAuthorization
-	case http.StatusNotFound, http.StatusGone:
-		return 0, application.ErrDownloadNotFound
-	case http.StatusOK:
-	default:
-		return 0, application.ErrVideoSource
-	}
+	defer body.Close()
 	f, err := os.CreateTemp(p.dir, ".part-*")
 	if err != nil {
 		return 0, downloadDirectoryError(err)
 	}
 	defer os.Remove(f.Name())
-	n, err := io.Copy(mediaProgressWriter{io.MultiWriter(w, f), &p.bytes}, resp.Body)
+	n, err := io.Copy(mediaProgressWriter{io.MultiWriter(w, f), &p.bytes}, body)
 	if err == nil {
 		err = f.Sync()
 	}

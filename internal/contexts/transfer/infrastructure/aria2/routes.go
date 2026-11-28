@@ -50,8 +50,8 @@ func (g *downloadRoutes) register(s application.TransferSpec, pieces *mediaPiece
 		g.byToken = make(map[string]downloadRoute)
 		go g.server.Serve(l)
 	}
-	delete(g.failures, g.byID[s.ID])
-	delete(g.byToken, g.byID[s.ID])
+	delete(g.failures, s.ID)
+	g.revoke(s.ID)
 	token := rand.Text()
 	g.byID[s.ID] = token
 	g.byToken[token] = downloadRoute{s, pieces}
@@ -60,14 +60,20 @@ func (g *downloadRoutes) register(s application.TransferSpec, pieces *mediaPiece
 func (g *downloadRoutes) remove(id string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	delete(g.failures, g.byID[id])
+	delete(g.failures, id)
+	g.revoke(id)
+}
+
+// Caller holds mu. Revoke the private URL independently of its stopped result.
+func (g *downloadRoutes) revoke(id string) {
 	delete(g.byToken, g.byID[id])
 	delete(g.byID, id)
 }
-func (g *downloadRoutes) failure(id string) application.ErrorCode {
+func (g *downloadRoutes) stoppedFailure(id string) application.ErrorCode {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return g.failures[g.byID[id]]
+	g.revoke(id)
+	return g.failures[id]
 }
 func (g *downloadRoutes) close() {
 	g.mu.Lock()
@@ -124,7 +130,7 @@ func (g *downloadRoutes) serve(w http.ResponseWriter, r *http.Request) {
 			if code := application.CodeOf(err); code != application.ErrUnexpected && r.Context().Err() == nil {
 				g.mu.Lock()
 				if g.byID[s.ID] == token {
-					g.failures[token] = code
+					g.failures[s.ID] = code
 				}
 				g.mu.Unlock()
 			}

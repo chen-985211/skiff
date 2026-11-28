@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -145,15 +146,24 @@ func serveWebVTT(w http.ResponseWriter, r *http.Request, s application.TransferS
 	if len(s.Media.Tracks) != 1 {
 		return application.ErrVideoSource
 	}
-	page := mediaPage{client: sourceClient(s)}
+	client := sourceClient(s)
 	var out bytes.Buffer
 	out.WriteString("WEBVTT\n\n")
 	track := captionTrack{seen: map[string]bool{}}
 	var size int
 	for _, address := range s.Media.Tracks[0] {
-		data, _, err := page.resource(r.Context(), address, 2<<20)
+		body, err := openMediaSource(r.Context(), client, address)
 		if err != nil {
 			return err
+		}
+		const maxSegment = 2 << 20
+		data, err := io.ReadAll(io.LimitReader(body, maxSegment+1))
+		body.Close()
+		if err != nil {
+			return err
+		}
+		if len(data) > maxSegment {
+			return application.ErrAttachmentPageSize
 		}
 		size += len(data)
 		if size > 16<<20 {

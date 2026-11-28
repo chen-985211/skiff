@@ -164,12 +164,7 @@ func (c *Client) Observe(ctx context.Context) ([]application.Observation, error)
 		}
 		firstWaiting := true
 		for _, t := range tasks {
-			if t.Status == "error" {
-				if code := c.routes.failure(t.GID); code != "" {
-					c.media.fail(t.GID, code)
-				}
-			}
-			if t.Status == "complete" || t.Status == "error" || t.Status == "removed" {
+			if t.Status == "complete" || t.Status == "removed" {
 				c.routes.remove(t.GID)
 			}
 			o := application.Observation{Seeding: t.Seeder == "true", ID: t.GID, Status: t.Status, Error: t.Error, HTTPRejected: t.ErrorCode == "22"}
@@ -220,6 +215,12 @@ func (c *Client) Observe(ctx context.Context) ([]application.Observation, error)
 			case "29", "1":
 				// Dropping an established stream can leave only "No URI available".
 				o.NetworkInterrupted = t.Error == "No URI available." || t.Error == "Got EOF from the server."
+			}
+			if t.Status == "error" {
+				if code := c.routes.stoppedFailure(t.GID); code != "" {
+					o.Failure, o.NetworkInterrupted, o.HTTPRejected = string(code), false, false
+					c.media.fail(t.GID, code)
+				}
 			}
 			o.Speed, _ = strconv.ParseInt(t.Speed, 10, 64)
 			if len(t.Files) > 0 {
