@@ -129,6 +129,7 @@ type Snapshot struct {
 // Service is the single serialized entry point for download intent and progress.
 // Call it from workers, never from the UI thread.
 type Service struct {
+	completedMedia     map[string]bool
 	probeCount         int
 	networkWait        map[string]*networkWait
 	readAttachments    AttachmentReader
@@ -150,7 +151,7 @@ type Service struct {
 type ServiceOption func(*Service)
 
 func New(engine Engine, repo Repository, directory string, nextID func() string, options ...ServiceOption) *Service {
-	s := &Service{engine: engine, repo: repo, directory: directory, nextID: nextID, networkWait: make(map[string]*networkWait)}
+	s := &Service{completedMedia: make(map[string]bool), engine: engine, repo: repo, directory: directory, nextID: nextID, networkWait: make(map[string]*networkWait)}
 	for _, option := range options {
 		option(s)
 	}
@@ -209,11 +210,15 @@ func (s *Service) Open(ctx context.Context) error {
 		s.directory = state.Directory
 	}
 	s.tasks = nil
+	clear(s.completedMedia)
 	for id := range s.networkWait {
 		s.forgetNetworkWait(id)
 	}
 	for _, record := range state.Tasks {
 		s.tasks = append(s.tasks, domain.Restore(record))
+		if record.Status == domain.Complete && record.Media != nil && !record.RemovalPending {
+			s.completedMedia[record.ID] = true
+		}
 	}
 	observations, err := s.engine.Observe(ctx)
 	if err != nil {
@@ -280,7 +285,10 @@ func (s *Service) Open(ctx context.Context) error {
 			}
 		}
 	}
-	return s.persist(ctx)
+	if err := s.persist(ctx); err != nil {
+		return err
+	}
+	return s.releaseCompletedMedia()
 }
 func (s *Service) Execute(ctx context.Context, id string, command Command) error {
 	s.mu.Lock()
@@ -554,6 +562,9 @@ func (s *Service) refresh(ctx context.Context) ([]domain.Record, error) {
 			}
 			apply(&s.tasks[i], o)
 			after := s.tasks[i].Record()
+			if after.Media != nil && after.Status == domain.Complete && before.Status != domain.Complete {
+				s.completedMedia[after.ID] = true
+			}
 			if o.HTTPRejected && before.Status != domain.Failed && after.Status == domain.Failed && after.Completed > 0 && after.Version.Verified() {
 				rejected = append(rejected, after)
 			}
@@ -561,10 +572,30 @@ func (s *Service) refresh(ctx context.Context) ([]domain.Record, error) {
 			transition = transition || before.Status != after.Status
 		}
 	}
-	if s.dirty && (transition || time.Since(s.lastSave) > 3*time.Second) {
-		return rejected, s.persist(ctx)
+	if s.dirty && (transition || len(s.completedMedia) > 0 || time.Since(s.lastSave) > 3*time.Second) {
+		if err := s.persist(ctx); err != nil {
+			return rejected, err
+		}
 	}
-	return rejected, nil
+	return rejected, s.releaseCompletedMedia()
+}
+
+// A cleanup failure can be retried without rolling back a successful queue save.
+func (s *Service) releaseCompletedMedia() error {
+	cleaner, ok := s.engine.(interface{ AcknowledgeMedia(string) error })
+	if !ok {
+		clear(s.completedMedia)
+		return nil
+	}
+	var failures []error
+	for id := range s.completedMedia {
+		if err := cleaner.AcknowledgeMedia(id); err != nil {
+			failures = append(failures, Wrap(ErrDirectoryUnavailable, err))
+		} else {
+			delete(s.completedMedia, id)
+		}
+	}
+	return errors.Join(failures...)
 }
 
 // Caller holds s.mu.

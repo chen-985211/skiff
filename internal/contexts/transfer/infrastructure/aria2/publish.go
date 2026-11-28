@@ -8,13 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
 
-	"io/fs"
-	"os"
 	"skiff/internal/contexts/transfer/application"
-
 	"skiff/internal/contexts/transfer/infrastructure/persistence"
 )
 
@@ -56,29 +55,44 @@ func hashOutput(ctx context.Context, path string) (string, int64, error) {
 	return hex.EncodeToString(hash.Sum(nil)), size, err
 }
 
-func recordOutput(j *mediaJob, path string) (string, error) {
-	if err := persistence.WriteAtomic(filepath.Join(j.dir, "output"), []byte(filepath.Base(path))); err != nil {
-		return "", downloadDirectoryError(err)
+func (intent publicationIntent) save(dir, receipt string) error {
+	data, err := json.Marshal(intent)
+	if err != nil {
+		return application.Wrap(application.ErrVideoMerge, err)
 	}
-	_ = os.Remove(filepath.Join(j.dir, "publishing.json"))
-	return path, nil
+	if err := persistence.WriteAtomic(filepath.Join(dir, receipt), data); err != nil {
+		return downloadDirectoryError(err)
+	}
+	return nil
 }
 
-// Exclusive publication and the cache receipt can live on different volumes.
-// Reconcile a previous attempt before invoking FFmpeg or reassembling captions.
-func recoverPublishedMedia(ctx context.Context, j *mediaJob) (string, error) {
-	data, err := os.ReadFile(filepath.Join(j.dir, "publishing.json"))
-	if errors.Is(err, os.ErrNotExist) {
-		return "", nil
+func (intent publicationIntent) confirm(j *mediaJob) (string, error) {
+	if err := intent.save(j.dir, "output"); err != nil {
+		return "", err
 	}
+	_ = os.Remove(filepath.Join(j.dir, "publishing.json"))
+	return filepath.Join(j.spec.Directory, intent.Name), nil
+}
+
+func receiptName(name string) bool {
+	return filepath.IsLocal(name) && filepath.Base(name) == name && name != "."
+}
+
+// A missing destination directory can be a disconnected volume. Keep the task's
+// pieces until the intended directory is available again.
+func (intent publicationIntent) match(ctx context.Context, dir string) (string, error) {
+	digest, err := hex.DecodeString(intent.SHA256)
+	if !receiptName(intent.Name) || err != nil || len(digest) != sha256.Size || intent.Size < 0 {
+		return "", application.ErrVideoMerge
+	}
+	directory, err := os.Stat(dir)
 	if err != nil {
 		return "", downloadDirectoryError(err)
 	}
-	var intent publicationIntent
-	if json.Unmarshal(data, &intent) != nil || !filepath.IsLocal(intent.Name) || filepath.Base(intent.Name) != intent.Name || intent.Name == "." {
-		return "", application.ErrVideoMerge
+	if !directory.IsDir() {
+		return "", application.ErrDirectoryUnavailable
 	}
-	dest := filepath.Join(j.spec.Directory, intent.Name)
+	dest := filepath.Join(dir, intent.Name)
 	candidate, err := os.Lstat(dest)
 	if errors.Is(err, os.ErrNotExist) {
 		return "", nil
@@ -89,7 +103,7 @@ func recoverPublishedMedia(ctx context.Context, j *mediaJob) (string, error) {
 	if !candidate.Mode().IsRegular() || candidate.Size() != intent.Size {
 		return "", nil
 	}
-	digest, _, err := hashOutput(ctx, dest)
+	actual, _, err := hashOutput(ctx, dest)
 	if errors.Is(err, os.ErrNotExist) {
 		return "", nil
 	}
@@ -103,16 +117,76 @@ func recoverPublishedMedia(ctx context.Context, j *mediaJob) (string, error) {
 	if err != nil {
 		return "", downloadDirectoryError(err)
 	}
-	if digest != intent.SHA256 || !os.SameFile(candidate, now) {
+	if actual != intent.SHA256 || !os.SameFile(candidate, now) {
 		return "", nil
 	}
-	return recordOutput(j, dest)
+	return dest, nil
+}
+
+func readOutputReceipt(ctx context.Context, j *mediaJob) (string, error) {
+	path := filepath.Join(j.dir, "output")
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", downloadDirectoryError(err)
+	}
+	if !info.Mode().IsRegular() {
+		return "", nil
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", downloadDirectoryError(err)
+	}
+	var intent publicationIntent
+	if err := json.Unmarshal(data, &intent); err != nil {
+		// Old receipts have only a name. Reassemble the cached output to verify its bytes.
+		if !receiptName(string(data)) {
+			return "", application.ErrVideoMerge
+		}
+		j.legacyOutput = string(data)
+		if _, err := os.Stat(j.spec.Directory); err != nil {
+			return "", downloadDirectoryError(err)
+		}
+		return "", nil
+	}
+	return intent.match(ctx, j.spec.Directory)
+}
+
+// Exclusive publication and the queue receipt can live on different volumes.
+func recoverPublishedMedia(ctx context.Context, j *mediaJob) (string, error) {
+	data, err := os.ReadFile(filepath.Join(j.dir, "publishing.json"))
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", downloadDirectoryError(err)
+	}
+	var intent publicationIntent
+	if json.Unmarshal(data, &intent) != nil {
+		return "", application.ErrVideoMerge
+	}
+	dest, err := intent.match(ctx, j.spec.Directory)
+	if err != nil || dest == "" {
+		return "", err
+	}
+	return intent.confirm(j)
 }
 
 func publishMediaOutput(ctx context.Context, j *mediaJob, tmp string) (string, error) {
 	digest, size, err := hashOutput(ctx, tmp)
 	if err != nil {
 		return "", downloadDirectoryError(err)
+	}
+	intent := publicationIntent{Size: size, SHA256: digest}
+	if j.legacyOutput != "" {
+		intent.Name = j.legacyOutput
+		if path, err := intent.match(ctx, j.spec.Directory); err != nil {
+			return "", err
+		} else if path != "" {
+			return intent.confirm(j)
+		}
 	}
 	base := filepath.Join(j.spec.Directory, j.spec.OutputName)
 	ext := filepath.Ext(base)
@@ -129,18 +203,15 @@ func publishMediaOutput(ctx context.Context, j *mediaJob, tmp string) (string, e
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return "", downloadDirectoryError(err)
 		}
-		intent, err := json.Marshal(publicationIntent{Name: filepath.Base(out), Size: size, SHA256: digest})
-		if err != nil {
-			return "", application.Wrap(application.ErrVideoMerge, err)
-		}
-		if err = persistence.WriteAtomic(filepath.Join(j.dir, "publishing.json"), intent); err != nil {
-			return "", downloadDirectoryError(err)
+		intent.Name = filepath.Base(out)
+		if err = intent.save(j.dir, "publishing.json"); err != nil {
+			return "", err
 		}
 		if err = publishNewFile(ctx, tmp, out); errors.Is(err, os.ErrExist) {
 			continue
 		} else if err != nil {
 			return "", downloadDirectoryError(err)
 		}
-		return recordOutput(j, out)
+		return intent.confirm(j)
 	}
 }

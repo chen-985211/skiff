@@ -19,14 +19,15 @@ import (
 )
 
 type mediaJob struct {
-	outMicros atomic.Int64
-	spec      application.TransferSpec
-	dir       string
-	pieces    *mediaPieces
-	paused    bool
-	cancel    context.CancelFunc
-	done      chan struct{}
-	result    *application.Observation
+	legacyOutput string
+	outMicros    atomic.Int64
+	spec         application.TransferSpec
+	dir          string
+	pieces       *mediaPieces
+	paused       bool
+	cancel       context.CancelFunc
+	done         chan struct{}
+	result       *application.Observation
 }
 type mediaJobs struct {
 	mu     sync.Mutex
@@ -87,9 +88,12 @@ func (c *Client) enqueueMedia(ctx context.Context, s application.TransferSpec) e
 		}
 	}
 	j := &mediaJob{spec: s, dir: cache, paused: s.Paused}
-	published, _ := os.ReadFile(filepath.Join(cache, "output"))
-	if name := string(published); filepath.IsLocal(name) && filepath.Base(name) == name {
-		j.result = mediaComplete(s.ID, filepath.Join(s.Directory, name))
+	published, err := readOutputReceipt(ctx, j)
+	if err != nil {
+		return err
+	}
+	if published != "" {
+		j.result = mediaComplete(s.ID, published)
 	} else if ready, err := os.Stat(filepath.Join(cache, "ready")); errors.Is(err, os.ErrNotExist) {
 		j.pieces, err = c.media.openPieces(cache)
 		if err != nil {
@@ -128,6 +132,18 @@ func (c *Client) mediaCache(id string) string {
 		return ""
 	}
 	return filepath.Join(c.mediaDir, id)
+}
+
+// The application calls this only after the complete queue record is durable.
+func (c *Client) AcknowledgeMedia(id string) error {
+	dir := c.mediaCache(id)
+	if dir == "" {
+		return nil
+	}
+	c.media.mu.Lock()
+	delete(c.media.pieces, dir)
+	c.media.mu.Unlock()
+	return errors.Join(os.RemoveAll(filepath.Join(dir, "ready")), os.RemoveAll(filepath.Join(dir, "pieces")), os.RemoveAll(filepath.Join(dir, "incoming.aria2")))
 }
 func (c *Client) DiscardMedia(id string) error {
 	if dir := c.mediaCache(id); dir != "" {
@@ -229,10 +245,11 @@ func (g *mediaJobs) observe(all []application.Observation) []application.Observa
 }
 func mediaComplete(id, filename string) *application.Observation {
 	result := &application.Observation{ID: id, Status: "complete", Name: filepath.Base(filename), Path: filename}
-	if stat, err := os.Stat(filename); err == nil {
-		result.Total = stat.Size()
-		result.Completed = stat.Size()
+	stat, err := os.Lstat(filename)
+	if err != nil || !stat.Mode().IsRegular() {
+		return &application.Observation{ID: id, Status: "error", Failure: string(application.ErrDirectoryUnavailable)}
 	}
+	result.Total, result.Completed = stat.Size(), stat.Size()
 	return result
 }
 func (g *mediaJobs) finish(ctx context.Context, j *mediaJob) {
@@ -241,10 +258,7 @@ func (g *mediaJobs) finish(ctx context.Context, j *mediaJob) {
 	defer g.mu.Unlock()
 	if err == nil {
 		j.result = mediaComplete(j.spec.ID, filename)
-		_ = os.Remove(filepath.Join(j.dir, "ready"))
-		_ = os.RemoveAll(filepath.Join(j.dir, "pieces"))
-		delete(g.pieces, j.dir)
-		_ = os.Remove(filepath.Join(j.dir, "incoming.aria2"))
+
 	} else if ctx.Err() == nil {
 		j.result = &application.Observation{ID: j.spec.ID, Name: j.spec.OutputName, Status: "error", Failure: string(application.CodeOf(err))}
 	}
