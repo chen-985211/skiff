@@ -88,6 +88,28 @@ func qualityText(c *ui.Context, f application.VideoFormat) string {
 	return strings.ToUpper(f.Extension)
 }
 
+// Qualify only labels that otherwise hide a choice between different containers.
+func videoFormatLabels(c *ui.Context, formats []application.VideoFormat) []string {
+	labels := make([]string, len(formats))
+	extensions := make(map[string]string)
+	for i, f := range formats {
+		label := qualityText(c, f)
+		labels[i] = label
+		ext := strings.ToUpper(f.Extension)
+		if previous, ok := extensions[label]; ok && previous != ext {
+			extensions[label] = ""
+		} else {
+			extensions[label] = ext
+		}
+	}
+	for i, label := range labels {
+		if ext := formats[i].Extension; extensions[label] == "" && ext != "" {
+			labels[i] += " · " + strings.ToUpper(ext)
+		}
+	}
+	return labels
+}
+
 const (
 	videoHeadingHeight = 40
 	videoOptionsHeight = dropdownHeight + 4
@@ -113,16 +135,29 @@ func (v *View) videoPreview(c *ui.Context, p palette) {
 	if a.recovery.SubtitleTaskID != "" {
 		listLabel = "video.subtitles"
 	}
+	// Use one column width across rows and selections, including localized audio labels.
+	labels := make([][]string, len(a.videos))
+	width := max(86, groupedDropdownWidth(c, tr(c, "video.audio"), false))
+	measured := make(map[string]bool)
+	for i, row := range a.videos {
+		labels[i] = videoFormatLabels(c, row.item.Formats)
+		for _, label := range labels[i] {
+			if !measured[label] {
+				width = max(width, groupedDropdownWidth(c, label, false))
+				measured[label] = true
+			}
+		}
+	}
 	ui.Scroll(c.Key("video-list")).Height(float32(min(2, len(a.videos)) * videoRowHeight)).FillWidth().Label(tr(c, listLabel)).ScrollbarStyle(settingsScrollbar(c, p)).Children(func() {
 		ui.Column(c).FillWidth().Padding(0, gutter, 0, 0).Children(func() {
 			for i := range a.videos {
-				v.videoResult(c.Key(i), p, &a.videos[i], &a.selected[i])
+				v.videoResult(c.Key(i), p, &a.videos[i], &a.selected[i], labels[i], width)
 			}
 		})
 	})
 }
 
-func (v *View) videoResult(c *ui.Context, p palette, row *videoRow, selected *bool) {
+func (v *View) videoResult(c *ui.Context, p palette, row *videoRow, selected *bool, labels []string, formatWidth float32) {
 	item := row.item
 	box := ui.Column(c).FillWidth().Padding(videoRowPadding, 0)
 	open := box.AnimateTo("options", amount(*selected), colorFade)
@@ -144,13 +179,13 @@ func (v *View) videoResult(c *ui.Context, p palette, row *videoRow, selected *bo
 			ui.Row(c.Key("video-options")).Transition(pageFade).Height(videoOptionsHeight*open).Opacity(open).Clip().FillWidth().Padding(0, 0, 0, formTextInset).
 				IgnoreInput(!*selected).AccessHidden(!*selected).Children(func() {
 				ui.Row(c).Height(dropdownHeight).MinWidth(0).AlignItems(ui.Center).Radius(cornerSmall).Background(p.panel).Clip().
-					Children(func() { v.videoOptions(c, p, row) })
+					Children(func() { v.videoOptions(c, p, row, labels, formatWidth) })
 			})
 		}
 	})
 }
 
-func (v *View) videoOptions(c *ui.Context, p palette, row *videoRow) {
+func (v *View) videoOptions(c *ui.Context, p palette, row *videoRow, labels []string, formatWidth float32) {
 	item := row.item
 	recovering := v.attachments.recovery.SubtitleTaskID != ""
 	if !recovering {
@@ -161,11 +196,9 @@ func (v *View) videoOptions(c *ui.Context, p palette, row *videoRow) {
 				break
 			}
 		}
-		// Reserve the same columns for every video, including localized audio-only and subtitle choices.
-		formatWidth := max(86, groupedDropdownWidth(c, tr(c, "video.audio"), false))
-		dropdownControl(c.Key("quality"), p, tr(c, formatLabel), qualityText(c, item.Formats[row.format]), v.Busy, groupedSelect, func(m *ui.Menu) {
-			for j, f := range item.Formats {
-				if m.Item(qualityText(c, f)).Checked(j == row.format).Chosen() {
+		dropdownControl(c.Key("quality"), p, tr(c, formatLabel), labels[row.format], v.Busy, groupedSelect, func(m *ui.Menu) {
+			for j, label := range labels {
+				if m.Item(label).Checked(j == row.format).Chosen() {
 					row.format = j
 				}
 			}

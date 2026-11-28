@@ -145,3 +145,43 @@ func TestRenderDropdownsMatchSelectedSourceTab(t *testing.T) {
 		}
 	}
 }
+
+type sameQualityVideoAPI struct{ *application.Service }
+
+func (sameQualityVideoAPI) FindVideos(context.Context, string, application.NetworkSettings) ([]application.PageVideo, error) {
+	return []application.PageVideo{{Title: "Film", Formats: []application.VideoFormat{
+		{URL: "https://example.test/hd.mp4", Height: 1080, Extension: "mp4"},
+		{URL: "https://example.test/hd.webm", Height: 1080, Extension: "webm"},
+		{URL: "https://example.test/sd.mp4", Height: 720, Extension: "mp4"},
+	}}}, nil
+}
+
+func TestRenderQualityChoicesDistinguishContainers(t *testing.T) {
+	for _, width := range []int{660, 1020} {
+		done := make(chan func(), 1)
+		v := presentation.New(sameQualityVideoAPI{service(t, &fakeEngine{}, &fakeRepo{})}, presentation.Actions{Dispatch: func(f func()) { done <- f }})
+		v.OpenNew()
+		v.URLs = "https://example.test/page"
+		s := interactionScene(v, width, 600)
+		chooseSource(t, s, "查找网页内容")
+		chooseSource(t, s, "查找视频")
+		attachmentCompletion(t, done)()
+		s.Frame()
+		if button, ok := s.AccessByRole(ui.RoleMenuButton, "画质"); !ok || button.Value != "1080p · MP4" {
+			t.Fatalf("default quality %q", button.Value)
+		}
+		chooseSource(t, s, "画质")
+		if _, ok := s.AccessByRole(ui.RoleMenuItemCheckBox, "720p"); !ok {
+			t.Fatal("unique resolution lost its short label")
+		}
+		chooseSource(t, s, "1080p · WEBM")
+		if button, ok := s.AccessByRole(ui.RoleMenuButton, "画质"); !ok || button.Value != "1080p · WEBM" {
+			t.Fatalf("selected quality %q", button.Value)
+		}
+		menu := sourceBounds(t, s, ui.RoleMenuButton, "画质")
+		label, ok := s.Find("1080p · WEBM")
+		if !ok || label.X+label.W > menu.X+menu.W {
+			t.Fatalf("selected format clipped: %v in %v", label, menu)
+		}
+	}
+}
