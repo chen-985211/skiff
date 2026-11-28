@@ -56,6 +56,7 @@ type TransferSpec struct {
 	Paused                     bool
 }
 type Observation struct {
+	RetryAt                       time.Time
 	MergeProgress                 float64
 	Merging                       bool
 	Seeding                       bool
@@ -545,7 +546,11 @@ func (s *Service) refresh(ctx context.Context) ([]domain.Record, error) {
 					return nil, err
 				}
 				o.Status, o.Error, o.Failure = string(domain.WaitingNetwork), "", ""
-				s.networkWait[before.ID] = &networkWait{delay: time.Second, next: time.Now().Add(time.Second)}
+				next := time.Now().Add(time.Second)
+				if o.RetryAt.After(next) {
+					next = o.RetryAt
+				}
+				s.networkWait[before.ID] = &networkWait{delay: time.Second, next: next}
 			}
 			apply(&s.tasks[i], o)
 			after := s.tasks[i].Record()

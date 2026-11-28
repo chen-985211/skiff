@@ -33,7 +33,7 @@ type downloadRoutes struct {
 	base     string
 	byID     map[string]string
 	byToken  map[string]downloadRoute
-	failures map[string]application.ErrorCode
+	failures map[string]error
 }
 
 const redirectLimitQuery = "redirect-limit"
@@ -49,7 +49,7 @@ func (g *downloadRoutes) register(s application.TransferSpec, pieces *mediaPiece
 		g.base = "http://" + l.Addr().String()
 		g.server = &http.Server{Handler: http.HandlerFunc(g.serve), ReadHeaderTimeout: 5 * time.Second}
 		g.byID = make(map[string]string)
-		g.failures = make(map[string]application.ErrorCode)
+		g.failures = make(map[string]error)
 		g.byToken = make(map[string]downloadRoute)
 		go g.server.Serve(l)
 	}
@@ -76,15 +76,15 @@ func (g *downloadRoutes) revoke(id string) {
 	delete(g.byToken, g.byID[id])
 	delete(g.byID, id)
 }
-func (g *downloadRoutes) recordFailure(id, token string, code application.ErrorCode) {
+func (g *downloadRoutes) recordFailure(id, token string, failure error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.byID[id] == token {
-		g.failures[id] = code
+		g.failures[id] = failure
 	}
 }
 
-func (g *downloadRoutes) stoppedFailure(id string) application.ErrorCode {
+func (g *downloadRoutes) stoppedFailure(id string) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.revoke(id)
@@ -142,8 +142,9 @@ func (g *downloadRoutes) serve(w http.ResponseWriter, r *http.Request) {
 	r = r.WithContext(ctx)
 	if s.Media != nil {
 		if err := route.pieces.serve(w, r, s); err != nil {
-			if code := application.CodeOf(err); code != application.ErrUnexpected && r.Context().Err() == nil {
-				g.recordFailure(s.ID, token, code)
+			var transient *temporarySource
+			if r.Context().Err() == nil && (errors.As(err, &transient) || application.CodeOf(err) != application.ErrUnexpected) {
+				g.recordFailure(s.ID, token, err)
 			}
 			panic(http.ErrAbortHandler)
 		}
@@ -180,6 +181,9 @@ func (g *downloadRoutes) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer resp.Body.Close()
+	if wait := sourceBackoff(resp); wait != nil {
+		g.recordFailure(s.ID, token, wait)
+	}
 	// A redirect may change between the recovery probe and aria2's actual range request.
 	if r.Method == http.MethodGet && (resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusPartialContent) {
 		current := responseVersion(resp)

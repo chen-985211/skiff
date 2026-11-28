@@ -197,7 +197,7 @@ func (p cachedPieceCheck) verify(ctx context.Context, client *http.Client, trans
 			}
 			return nil
 		}
-		return mediaStatusError(resp.StatusCode)
+		return mediaStatusError(resp)
 	}
 	return application.ErrVideoSource
 }

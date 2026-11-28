@@ -60,9 +60,10 @@ func (c *Client) ProbeResume(ctx context.Context, s application.TransferSpec, co
 		return application.ResumeProbe{}, domain.ErrorCode(domain.SourceUnavailable)
 	}
 	defer resp.Body.Close()
+	if wait := sourceBackoff(resp); wait != nil {
+		return application.ResumeProbe{RetryAt: wait.retryAt}, nil
+	}
 	switch resp.StatusCode {
-	case http.StatusRequestTimeout, http.StatusTooManyRequests, http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
-		return application.ResumeProbe{RetryAt: retryAfter(resp.Header.Get("Retry-After"))}, nil
 	case http.StatusUnauthorized, http.StatusForbidden, http.StatusProxyAuthRequired:
 		return application.ResumeProbe{}, application.ErrDownloadAuthorization
 	case http.StatusPreconditionFailed:
@@ -90,6 +91,20 @@ func (c *Client) ProbeResume(ctx context.Context, s application.TransferSpec, co
 	default:
 		return application.ResumeProbe{}, application.Wrap(domain.ErrorCode(domain.SourceUnavailable), fmt.Errorf("HTTP %d", resp.StatusCode))
 	}
+}
+
+type temporarySource struct {
+	status  int
+	retryAt time.Time
+}
+
+func (e *temporarySource) Error() string { return http.StatusText(e.status) }
+func sourceBackoff(resp *http.Response) *temporarySource {
+	switch resp.StatusCode {
+	case http.StatusRequestTimeout, http.StatusTooManyRequests, http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return &temporarySource{resp.StatusCode, retryAfter(resp.Header.Get("Retry-After"))}
+	}
+	return nil
 }
 
 func retryAfter(value string) time.Time {

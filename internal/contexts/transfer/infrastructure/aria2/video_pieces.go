@@ -215,11 +215,14 @@ func openMediaSource(ctx context.Context, client *http.Client, address string) (
 		return resp, nil
 	}
 	resp.Body.Close()
-	return nil, mediaStatusError(resp.StatusCode)
+	return nil, mediaStatusError(resp)
 }
 
-func mediaStatusError(status int) error {
-	switch status {
+func mediaStatusError(resp *http.Response) error {
+	if wait := sourceBackoff(resp); wait != nil {
+		return wait
+	}
+	switch resp.StatusCode {
 	case http.StatusUnauthorized, http.StatusForbidden, http.StatusProxyAuthRequired:
 		return application.ErrDownloadAuthorization
 	case http.StatusNotFound, http.StatusGone:

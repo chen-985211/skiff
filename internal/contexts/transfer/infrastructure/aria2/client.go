@@ -217,7 +217,12 @@ func (c *Client) Observe(ctx context.Context) ([]application.Observation, error)
 				o.NetworkInterrupted = t.Error == "No URI available." || t.Error == "Got EOF from the server."
 			}
 			if t.Status == "error" {
-				if code := c.routes.stoppedFailure(t.GID); code != "" {
+				failure := c.routes.stoppedFailure(t.GID)
+				var wait *temporarySource
+				if errors.As(failure, &wait) {
+					o.NetworkInterrupted, o.HTTPRejected, o.RetryAt = true, false, wait.retryAt
+				} else if failure != nil {
+					code := application.CodeOf(failure)
 					o.Failure, o.NetworkInterrupted, o.HTTPRejected = string(code), false, false
 					c.media.fail(t.GID, code)
 				}
