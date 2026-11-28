@@ -176,7 +176,7 @@ func TestRediscoverFailedSubtitleKeepsCompletedVideo(t *testing.T) {
 	const master = "https://example.test/master.m3u8"
 	const variant = "https://example.test/720.m3u8"
 	const subURL = "https://example.test/new-en.m3u8"
-	for _, mode := range []string{"legacy", "current", "no tracks on owner", "owner removed"} {
+	for _, mode := range []string{"legacy", "current", "no tracks on owner", "owner removed", "direct subtitle"} {
 		legacy := mode == "legacy"
 		t.Run(mode, func(t *testing.T) {
 			dir := t.TempDir()
@@ -184,6 +184,10 @@ func TestRediscoverFailedSubtitleKeepsCompletedVideo(t *testing.T) {
 			failed := domain.Record{ID: "subtitle", URL: "https://example.test/old-en.m3u8", Directory: dir, Name: "Talk.en.vtt", OutputName: "Talk.en.vtt", Status: domain.Failed, Failure: domain.SourceChanged, Completed: 103, PageMedia: true, SubtitleFor: variant, Media: &domain.MediaPlan{WebVTT: true}}
 			if !legacy {
 				failed.Media.SourcePage = master
+			}
+			if mode == "direct subtitle" {
+				failed.Media = nil
+				failed.URL = "https://example.test/captions.srt"
 			}
 			repo := &fakeRepo{state: application.State{Tasks: []domain.Record{owner, failed}}}
 			engine := &fakeEngine{}

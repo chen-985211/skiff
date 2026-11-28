@@ -18,12 +18,14 @@ type MediaPlan = domain.MediaPlan
 
 type VideoFormat struct {
 	URL, Extension string
+	SourcePage     string
 	Height         int
 	AudioOnly      bool
 	Plan           *MediaPlan
 }
 type VideoSubtitle struct {
 	URL, Language, Label, Extension string
+	SourcePage                      string
 	Plan                            *MediaPlan
 }
 type PageVideo struct {
@@ -148,7 +150,7 @@ func (s *Service) AddVideos(ctx context.Context, selected []VideoSelection, dire
 		}
 		f.URL = s.queuedRenditionURL(f, directory)
 		base := videoStem(video.Title)
-		inputs = append(inputs, downloadInput{url: f.URL, name: base + "." + f.Extension, stem: base, group: f.URL, plan: f.Plan})
+		inputs = append(inputs, downloadInput{url: f.URL, name: base + "." + f.Extension, stem: base, group: f.URL, plan: f.Plan, sourcePage: f.SourcePage})
 		if t := video.Subtitle; t != nil {
 			input, err := t.input(base, f.URL)
 			if err != nil {

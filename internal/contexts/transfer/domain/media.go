@@ -26,3 +26,5 @@ func (t *Task) SetMedia(plan *MediaPlan, subtitleFor string) {
 
 // SubtitleTarget is the intended companion name before reserving a free output path.
 func (t *Task) SetSubtitleTarget(name string) { t.record.SubtitleTarget = name }
+
+func (t *Task) SetMediaPage(page string) { t.record.MediaPage = page }

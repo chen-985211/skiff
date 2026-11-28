@@ -21,6 +21,9 @@ type VideoRecovery struct {
 func stemOf(name string) string { return strings.TrimSuffix(name, filepath.Ext(name)) }
 
 func discoveryPage(r domain.Record) string {
+	if r.MediaPage != "" {
+		return r.MediaPage
+	}
 	if r.Media != nil {
 		if r.Media.SourcePage != "" {
 			return r.Media.SourcePage
@@ -55,11 +58,11 @@ func (s *Service) subtitleOwner(r domain.Record, stem string) domain.Record {
 
 func (s *Service) videoRecovery(t domain.Task) VideoRecovery {
 	r := t.Record()
-	if r.RemovalPending || r.Status != domain.Failed || r.Media == nil || !t.ResumeBlocked() {
+	if r.RemovalPending || r.Status != domain.Failed || (r.Media == nil && r.SubtitleFor == "") || !t.ResumeBlocked() {
 		return VideoRecovery{}
 	}
 	recovery := VideoRecovery{Page: discoveryPage(r), Network: r.Network, Connections: r.RequestedConnections}
-	if !r.Media.WebVTT {
+	if r.SubtitleFor == "" && (r.Media == nil || !r.Media.WebVTT) {
 		return recovery
 	}
 	name := r.OutputName
@@ -75,7 +78,7 @@ func (s *Service) videoRecovery(t domain.Task) VideoRecovery {
 	owner := s.subtitleOwner(r, recovery.subtitleStem)
 	if owner.ID != "" {
 		recovery.SubtitleFor = owner.URL
-		if r.Media.SourcePage == "" {
+		if r.MediaPage == "" && (r.Media == nil || r.Media.SourcePage == "") {
 			recovery.Page = discoveryPage(owner)
 		}
 		name := owner.Name
@@ -99,7 +102,7 @@ func (sub VideoSubtitle) input(stem, owner string) (downloadInput, error) {
 	if !IsAttachmentPageURL(sub.URL) || !mediaSuffix.MatchString(sub.Language) || !mediaSuffix.MatchString(sub.Extension) {
 		return downloadInput{}, ErrVideoSource
 	}
-	return downloadInput{url: strings.TrimSpace(sub.URL), name: stem + "." + sub.Language + "." + sub.Extension, stem: stem, group: owner, subtitleFor: owner, plan: sub.Plan}, nil
+	return downloadInput{url: strings.TrimSpace(sub.URL), name: stem + "." + sub.Language + "." + sub.Extension, stem: stem, group: owner, subtitleFor: owner, plan: sub.Plan, sourcePage: sub.SourcePage}, nil
 }
 
 func (s *Service) RecoverSubtitles(ctx context.Context, id string, selected []VideoSubtitle, dir string, limit int, network NetworkSettings) (BatchResult, error) {

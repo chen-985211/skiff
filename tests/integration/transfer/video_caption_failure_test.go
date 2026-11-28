@@ -171,3 +171,44 @@ func TestLegacySubtitleRecoveryDownloadsOnlyFreshCaptions(t *testing.T) {
 		t.Fatal("companion changed", string(movie), movieRequests.Load(), err)
 	}
 }
+
+func TestDirectSubtitleRemembersPlayerPageAfterRemovingOwner(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/page" {
+			fmt.Fprint(w, "<html><video src='clip.mp4'><track kind='subtitles' label='English' srclang='en' src='english.vtt'></video></html>")
+			return
+		}
+		fmt.Fprint(w, "original")
+	}))
+	defer srv.Close()
+	s, client, state := downloadServiceWithClient(t)
+	page := srv.URL + "/page"
+	vs, err := s.FindVideos(t.Context(), page, application.NetworkSettings{})
+	if err != nil || len(vs) != 1 || len(vs[0].Subtitles) != 1 {
+		t.Fatal(vs, err)
+	}
+	sel := application.VideoSelection{Title: "Clip", Format: vs[0].Formats[0], Subtitle: &vs[0].Subtitles[0]}
+	if _, err = s.AddVideos(t.Context(), []application.VideoSelection{sel}, s.Snapshot().Directory, 0, application.NetworkSettings{}); err != nil {
+		t.Fatal(err)
+	}
+	repo := persistence.Repository{Path: filepath.Join(state, "tasks.json")}
+	saved, err := repo.Load(t.Context())
+	if err != nil || len(saved.Tasks) != 2 {
+		t.Fatal(err)
+	}
+	sub := saved.Tasks[1]
+	sub.Status, sub.Failure = domain.Failed, domain.SourceChanged
+	saved.Tasks = []domain.Record{sub}
+	if err = repo.Save(t.Context(), saved); err != nil {
+		t.Fatal(err)
+	}
+	reopened := application.New(client, repo, t.TempDir(), func() string { return "0000000000000003" })
+	if err = reopened.Open(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	recovery := reopened.Snapshot().Tasks[0].VideoRecovery
+	if recovery.Page != page || recovery.SubtitleTaskID != sub.ID {
+		t.Fatalf("direct subtitle rediscovery after reopen: %+v", recovery)
+	}
+}

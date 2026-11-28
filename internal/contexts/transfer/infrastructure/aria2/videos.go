@@ -259,6 +259,12 @@ func ReadVideos(parent context.Context, source string, network application.Netwo
 				v.Title = fmt.Sprint(i + 1)
 			}
 		}
+		for j := range v.Formats {
+			v.Formats[j].SourcePage = source
+		}
+		for j := range v.Subtitles {
+			v.Subtitles[j].SourcePage = source
+		}
 		v.Target = v.Target || i+1 == pos
 		videos = append(videos, v.PageVideo)
 	}
