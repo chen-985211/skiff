@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"io"
 	"mime/multipart"
 	"os"
@@ -17,7 +16,6 @@ import (
 	"sync/atomic"
 
 	"skiff/internal/contexts/transfer/application"
-	"skiff/internal/contexts/transfer/infrastructure/persistence"
 )
 
 type mediaJob struct {
@@ -251,6 +249,9 @@ func (g *mediaJobs) fail(id string, code application.ErrorCode) {
 	}
 }
 func mergeMedia(ctx context.Context, j *mediaJob) (string, error) {
+	if published, err := recoverPublishedMedia(ctx, j); published != "" || err != nil {
+		return published, err
+	}
 	if j.spec.Media.WebVTT {
 		return publishCaptions(ctx, j)
 	}
@@ -357,23 +358,4 @@ func mergeMedia(ctx context.Context, j *mediaJob) (string, error) {
 		return "", err
 	}
 	return publishMediaOutput(ctx, j, tmp)
-}
-
-func publishMediaOutput(ctx context.Context, j *mediaJob, tmp string) (string, error) {
-	base := filepath.Join(j.spec.Directory, j.spec.OutputName)
-	ext := filepath.Ext(base)
-	for i := 0; ; i++ {
-		out := base
-		if i > 0 {
-			out = fmt.Sprintf("%s.%d%s", strings.TrimSuffix(base, ext), i, ext)
-		}
-		if err := publishNewFile(ctx, tmp, out); err == nil {
-			if e := persistence.WriteAtomic(filepath.Join(j.dir, "output"), []byte(filepath.Base(out))); e != nil {
-				return "", downloadDirectoryError(e)
-			}
-			return out, nil
-		} else if !errors.Is(err, os.ErrExist) {
-			return "", downloadDirectoryError(err)
-		}
-	}
 }

@@ -74,3 +74,60 @@ func TestMergedVideoPublishesWithoutOverwriting(t *testing.T) {
 		})
 	}
 }
+
+func TestRetryRecognizesOutputPublishedBeforeReceipt(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, ".vtt") {
+			w.Write([]byte("WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nHello\n"))
+			return
+		}
+		w.Write([]byte("movie"))
+	}))
+	defer srv.Close()
+	for _, replaced := range []bool{false, true} {
+		t.Run(map[bool]string{false: "same output", true: "user replacement"}[replaced], func(t *testing.T) {
+			svc, _, state := downloadServiceWithClient(t)
+			dest := svc.Snapshot().Directory
+			const subID = "0000000000000002"
+			receipt := filepath.Join(state, "media", subID, "output")
+			if err := os.MkdirAll(receipt, 0700); err != nil {
+				t.Fatal(err)
+			}
+			selection := application.VideoSelection{Title: "Clip", Format: application.VideoFormat{URL: srv.URL + "/video.mp4", Extension: "mp4"}, Subtitle: &application.VideoSubtitle{URL: srv.URL + "/captions.m3u8", Extension: "vtt", Language: "en", Plan: &application.MediaPlan{WebVTT: true, Tracks: [][]string{{srv.URL + "/piece.vtt"}}}}}
+			if _, err := svc.AddVideos(t.Context(), []application.VideoSelection{selection}, dest, 0, application.NetworkSettings{}); err != nil {
+				t.Fatal(err)
+			}
+			row := awaitTask(t, svc, subID, func(row application.TaskDTO) bool { return row.Status == "error" })
+			path := filepath.Join(dest, "Clip.en.vtt")
+			data, err := os.ReadFile(path)
+			if err != nil || !strings.Contains(string(data), "Hello") {
+				t.Fatal("first publication", err)
+			}
+			if replaced {
+				if err := os.WriteFile(path, []byte(strings.Replace(string(data), "Hello", "Other", 1)), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.Remove(receipt); err != nil {
+				t.Fatal(err)
+			}
+			if err := svc.Execute(t.Context(), row.ID, application.Retry); err != nil {
+				t.Fatal(err)
+			}
+			end := awaitTask(t, svc, subID, func(row application.TaskDTO) bool { return row.Status == "complete" || row.Status == "error" })
+			expected := path
+			if replaced {
+				expected = filepath.Join(dest, "Clip.en.1.vtt")
+				old, _ := os.ReadFile(path)
+				if !strings.Contains(string(old), "Other") {
+					t.Fatal("lost replacement")
+				}
+			}
+			matches, _ := filepath.Glob(filepath.Join(dest, "Clip*.vtt"))
+			if end.Status != "complete" || end.Path != expected || (!replaced && len(matches) != 1) {
+				t.Fatalf("retry published %s, files %v, failure %s", end.Path, matches, end.Failure)
+			}
+		})
+	}
+}
