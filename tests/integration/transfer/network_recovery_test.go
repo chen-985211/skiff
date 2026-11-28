@@ -323,14 +323,14 @@ func TestSlowOnlineSourceCanPassRecoveryProbe(t *testing.T) {
 }
 
 func TestCheckpointUsesFirstDataResponseAcrossRedirects(t *testing.T) {
-	for _, mode := range []string{"different HEAD", "unavailable HEAD", "manual pause"} {
+	for _, mode := range []string{"different HEAD", "unavailable HEAD", "manual pause", "conditional GET omits validator"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
 			var switched atomic.Bool
 			original := bytes.Repeat([]byte("original"), 384<<10)
 			other := bytes.Repeat([]byte("replaced"), 384<<10)
 			src := recoverySource{handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path == "/file.bin" {
+				if r.URL.Path == "/file.bin" && mode != "conditional GET omits validator" {
 					if r.Method == http.MethodHead && mode == "unavailable HEAD" {
 						http.NotFound(w, r)
 						return
@@ -346,7 +346,19 @@ func TestCheckpointUsesFirstDataResponseAcrossRedirects(t *testing.T) {
 				if r.URL.Path == "/a/file.bin" {
 					data = other
 				}
-				w.Header().Set("ETag", `"1"`)
+				if mode == "conditional GET omits validator" && r.Method == http.MethodGet {
+					if switched.Load() {
+						if r.Header.Get("If-Match") == `"1"` {
+							w.WriteHeader(http.StatusPreconditionFailed)
+							return
+						}
+						data = other
+					}
+					// The condition was honored, but the GET does not repeat the ETag.
+					r.Header.Del("If-Match")
+				} else {
+					w.Header().Set("ETag", `"1"`)
+				}
 				http.ServeContent(slowWriter{w, r.Context()}, r, "file.bin", time.Time{}, bytes.NewReader(data))
 			})}
 			src.connect(t)

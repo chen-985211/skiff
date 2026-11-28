@@ -187,6 +187,15 @@ func (g *downloadRoutes) serve(w http.ResponseWriter, r *http.Request) {
 	// A redirect may change between the recovery probe and aria2's actual range request.
 	if r.Method == http.MethodGet && (resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusPartialContent) {
 		current := responseVersion(resp)
+		// A successful conditional GET confirms its validator even when the
+		// origin omits it from the response. Bind it only to the final resource.
+		if current.Resource == s.Version.Resource {
+			if current.ETag == "" && s.Version.ETag != "" && resp.Request.Header.Get("If-Match") == s.Version.ETag {
+				current.ETag = s.Version.ETag
+			} else if !current.Verified() && resp.Request.Header.Get("If-Unmodified-Since") == s.Version.LastModified {
+				current.LastModified = s.Version.LastModified
+			}
+		}
 		var confirmErr error
 		if s.ConfirmSource != nil {
 			confirmErr = s.ConfirmSource(ctx, current)
