@@ -50,7 +50,7 @@ func readTargetScratch(cache string) (targetScratch, error) {
 	return s, nil
 }
 
-func cleanTargetScratch(cache string) error {
+func cleanTargetScratch(cache string, extras ...string) error {
 	s, err := readTargetScratch(cache)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
@@ -58,13 +58,13 @@ func cleanTargetScratch(cache string) error {
 	if err != nil {
 		return err
 	}
-	if err := s.remove(); err != nil {
+	if err := s.remove(extras); err != nil {
 		return err
 	}
 	return os.Remove(filepath.Join(cache, "scratch.json"))
 }
 
-func (s targetScratch) remove() error {
+func (s targetScratch) remove(extras []string) error {
 	id, err := fileIdentity(s.Directory)
 	if err != nil {
 		return err
@@ -103,8 +103,10 @@ func (s targetScratch) remove() error {
 	if string(owner) != s.Token {
 		return nil
 	}
-	if err := root.Remove("payload"); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
+	for _, name := range append(extras, "payload") {
+		if err := root.Remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
 	}
 	if err := root.Remove("owner"); err != nil {
 		return err

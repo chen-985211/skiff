@@ -71,6 +71,7 @@ type SeedPolicy struct {
 }
 
 type Record struct {
+	PrivateVideo                  bool            `json:",omitempty"`
 	SubtitleAttempt               string          `json:",omitempty"`
 	SubtitleOwnerID               string          `json:",omitempty"`
 	SubtitleSuffix                string          `json:",omitempty"`

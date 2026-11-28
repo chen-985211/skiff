@@ -84,7 +84,7 @@ func cleanVideoInputs(cache string) error {
 		if !attempt.IsDir() {
 			return fs.ErrInvalid
 		}
-		if err := cleanTargetScratch(filepath.Join(parent, attempt.Name())); err != nil {
+		if err := cleanTargetScratch(filepath.Join(parent, attempt.Name()), "payload.aria2"); err != nil {
 			return err
 		}
 	}

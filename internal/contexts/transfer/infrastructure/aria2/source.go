@@ -124,6 +124,18 @@ func responseVersion(resp *http.Response) domain.SourceVersion {
 // A crash or a quick pause can leave a checkpoint before the first progress poll.
 func (c *Client) HasPartial(ctx context.Context, r domain.Record) (bool, error) {
 	path := r.Path
+	if r.DirectVideo() {
+		job := mediaJob{dir: c.mediaCache(r.ID), spec: application.TransferSpec{Directory: r.Directory, DirectAttempt: r.OutputName}}
+		private, err := job.ownedVideoInput()
+		if err != nil {
+			return false, downloadDirectoryError(err)
+		}
+		if private != "" {
+			path = private
+		} else if r.PrivateVideo {
+			return false, nil
+		}
+	}
 	if r.SubtitleOwnerID != "" && r.Media == nil {
 		path = directCaptionPath(c.mediaCache(r.ID), r.SubtitleAttempt)
 	}

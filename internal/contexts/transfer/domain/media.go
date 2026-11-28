@@ -25,6 +25,7 @@ func (t *Task) SetMedia(plan *MediaPlan, subtitleFor string) {
 	t.record.PageMedia = true
 	t.record.Media = plan
 	t.record.SubtitleFor = subtitleFor
+	t.record.PrivateVideo = t.record.DirectVideo()
 }
 
 // SubtitleTarget is the intended companion name before reserving a free output path.

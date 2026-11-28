@@ -34,6 +34,7 @@ type NetworkSettings = domain.NetworkSettings
 type DiskSettings = domain.DiskSettings
 type SeedPolicy = domain.SeedPolicy
 type TransferSpec struct {
+	LegacyVideoPath            string                                            `json:",omitempty"`
 	DirectVideo                bool                                              `json:",omitempty"`
 	DirectAttempt              string                                            `json:",omitempty"`
 	SubtitleSuffixes           []string                                          `json:",omitempty"`
@@ -182,10 +183,14 @@ func transferSpec(r domain.Record, paused bool) TransferSpec {
 		checkpointResource = r.Version.Resource
 	}
 	attempt := r.SubtitleAttempt
+	legacyPath := ""
 	if r.DirectVideo() {
 		attempt = r.OutputName
+		if !r.PrivateVideo && r.SourceConfirmed && r.Version.Verified() && r.Path != "" && filepath.Clean(filepath.Dir(r.Path)) == filepath.Clean(r.Directory) {
+			legacyPath = r.Path
+		}
 	}
-	return TransferSpec{DirectVideo: r.DirectVideo(), DirectAttempt: attempt, SubtitleOwnerID: r.SubtitleOwnerID, CheckpointResource: checkpointResource, PageMedia: r.PageMedia, Media: r.Media, Seed: r.Seed, PeerLimit: r.PeerLimit, TorrentHash: r.TorrentHash, SelectedFiles: r.SelectedFiles, Network: r.Network, DownloadLimit: r.DownloadLimit, Digest: digest, Disk: r.Disk, Headers: headers, FTPUser: r.FTPUser, FTPPassword: r.FTPPassword, ID: r.ID, URL: source, Directory: r.Directory, OutputName: name, Version: r.Version, ConnectionLimit: r.ConnectionLimit, Paused: paused}
+	return TransferSpec{LegacyVideoPath: legacyPath, DirectVideo: r.DirectVideo(), DirectAttempt: attempt, SubtitleOwnerID: r.SubtitleOwnerID, CheckpointResource: checkpointResource, PageMedia: r.PageMedia, Media: r.Media, Seed: r.Seed, PeerLimit: r.PeerLimit, TorrentHash: r.TorrentHash, SelectedFiles: r.SelectedFiles, Network: r.Network, DownloadLimit: r.DownloadLimit, Digest: digest, Disk: r.Disk, Headers: headers, FTPUser: r.FTPUser, FTPPassword: r.FTPPassword, ID: r.ID, URL: source, Directory: r.Directory, OutputName: name, Version: r.Version, ConnectionLimit: r.ConnectionLimit, Paused: paused}
 }
 func (s *Service) Open(ctx context.Context) error {
 	s.mu.Lock()

@@ -62,8 +62,8 @@ func (c *Client) enqueueFile(ctx context.Context, s application.TransferSpec) er
 		options["allow-overwrite"] = "false"
 		options["auto-file-renaming"] = "true"
 	}
-	if s.SubtitleOwnerID != "" {
-		// The direct caption's fixed working file belongs to this private job.
+	if s.SubtitleOwnerID != "" || s.DirectVideo {
+		// Direct page media uses a fixed working file in the task's private directory.
 		options["allow-overwrite"], options["auto-file-renaming"] = "true", "false"
 	}
 	if strings.HasPrefix(s.URL, "http://") || strings.HasPrefix(s.URL, "https://") {

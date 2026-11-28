@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -12,190 +13,171 @@ import (
 	"skiff/internal/contexts/transfer/infrastructure/persistence"
 )
 
+// Older direct videos recorded a public input here. A private working file
+// prevents another program from substituting a file at the intended public name.
 const directInputJournal = "direct-input.json"
 
-// aria2 writes direct videos at the requested destination, including pre-existing
-// resumable downloads. Only a late sidecar collision requires a second name.
-type directVideoInput struct {
-	Directory, Name, FileID, DirectoryID string
-	Size, Modified                       int64
+func (j *mediaJob) directPublicationIntent() (*publicationIntent, error) {
+	data, err := os.ReadFile(filepath.Join(j.dir, "publishing.json"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, downloadDirectoryError(err)
+	}
+	var intent publicationIntent
+	if json.Unmarshal(data, &intent) != nil {
+		return nil, application.ErrVideoMerge
+	}
+	return &intent, nil
 }
 
-func identifyVideo(dir, name string) (directVideoInput, error) {
-	if !filepath.IsAbs(dir) || !receiptName(name) {
-		return directVideoInput{}, fs.ErrInvalid
-	}
-	path := filepath.Join(dir, name)
-	info, err := os.Lstat(path)
+func (c *Client) prepareDirectVideo(ctx context.Context, j *mediaJob) (bool, error) {
+	path, err := j.ownedVideoInput()
 	if err != nil {
-		return directVideoInput{}, err
+		return false, downloadDirectoryError(err)
 	}
-	if !info.Mode().IsRegular() {
-		return directVideoInput{}, fs.ErrInvalid
-	}
-	id, err := fileIdentity(path)
-	if err != nil {
-		return directVideoInput{}, err
-	}
-	volume, err := fileIdentity(dir)
-	if err != nil {
-		return directVideoInput{}, err
-	}
-	return directVideoInput{Directory: dir, Name: name, FileID: id, DirectoryID: volume, Size: info.Size(), Modified: info.ModTime().UnixNano()}, nil
-}
-
-func loadDirectInput(dir string) (directVideoInput, error) {
-	var input directVideoInput
-	data, err := os.ReadFile(filepath.Join(dir, directInputJournal))
-	if err != nil {
-		return input, err
-	}
-	if err := json.Unmarshal(data, &input); err != nil {
-		return input, err
-	}
-	if !filepath.IsAbs(input.Directory) || !receiptName(input.Name) || input.FileID == "" || input.DirectoryID == "" {
-		return input, fs.ErrInvalid
-	}
-	return input, nil
-}
-
-// Pass ordinary transfers straight through, preserving their actual public
-// checkpoint paths. Journal the engine's completed file before choosing a new name.
-func (j *mediaJob) observeDirectVideo(o application.Observation) (bool, error) {
-	if _, err := os.Stat(filepath.Join(j.dir, directInputJournal)); err == nil {
-		return false, nil
+	if _, err := os.Stat(filepath.Join(j.dir, "ready")); err == nil {
+		if path != "" {
+			if info, e := os.Lstat(path); e == nil && info.Mode().IsRegular() {
+				return false, nil
+			} else if e != nil && !errors.Is(e, fs.ErrNotExist) {
+				return false, downloadDirectoryError(e)
+			}
+		}
+		// A pre-upgrade public input has no private proof of ownership.
+		if err := clearDirectPublication(j.dir); err != nil {
+			return false, downloadDirectoryError(err)
+		}
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return false, downloadDirectoryError(err)
 	}
-	if o.Status != "complete" {
-		return true, nil
-	}
-	if filepath.Dir(o.Path) != j.spec.Directory {
-		return false, application.ErrDirectoryUnavailable
-	}
-	taken, err := mediaNameOccupied(o.Path, *j.subtitleSuffixes.Load(), false)
+	path, err = j.ensureVideoInput()
 	if err != nil {
 		return false, downloadDirectoryError(err)
 	}
-	if !taken {
-		j.result = mediaComplete(o.ID, o.Path)
-		return false, nil
-	}
-	input, err := identifyVideo(j.spec.Directory, filepath.Base(o.Path))
-	if err != nil {
+	// Before this marker the only possible bytes are from an interrupted import.
+	if _, err := os.Stat(filepath.Join(j.videoInputCache(), "initialized")); errors.Is(err, fs.ErrNotExist) {
+		if err := resetVideoInput(path); err != nil {
+			return false, downloadDirectoryError(err)
+		}
+		if err := persistence.WriteAtomic(filepath.Join(j.videoInputCache(), "initialized"), nil); err != nil {
+			return false, downloadDirectoryError(err)
+		}
+	} else if err != nil {
 		return false, downloadDirectoryError(err)
 	}
-	data, err := json.Marshal(input)
-	if err == nil {
-		err = persistence.WriteAtomic(filepath.Join(j.dir, directInputJournal), data)
-	}
-	if err != nil {
-		return false, downloadDirectoryError(err)
-	}
-	return false, nil
+	s := j.spec
+	s.Directory, s.OutputName = filepath.Dir(path), filepath.Base(path)
+	return true, c.enqueueFile(ctx, s)
 }
 
-// A missing or changed input on the original volume can be downloaded again.
-// An offline volume leaves the journal in place for a later retry.
-func (j *mediaJob) originalDirectVideo() (string, error) {
-	input, err := loadDirectInput(j.dir)
-	if err != nil {
-		return "", err
-	}
-	volume, err := fileIdentity(j.spec.Directory)
-	if err != nil {
-		return "", err
-	}
-	if input.Directory != j.spec.Directory || input.DirectoryID != volume {
-		return "", fs.ErrInvalid
-	}
-	owned, err := j.ownedVideoInput()
-	if err != nil {
-		return "", err
-	}
-	if owned != "" {
-		file, err := os.Lstat(owned)
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return "", err
-		}
-		if err == nil && file.Mode().IsRegular() && file.Size() == input.Size {
-			id, err := fileIdentity(owned)
-			if err != nil {
-				return "", err
-			}
-			if id == input.FileID {
-				return owned, nil
-			}
+func resetVideoInput(path string) error {
+	for _, file := range []string{path, path + ".aria2"} {
+		if err := os.Remove(file); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
 		}
 	}
-	current, err := identifyVideo(input.Directory, input.Name)
-	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrInvalid) || err == nil && input != current {
-		return "", nil
-	}
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(input.Directory, input.Name), nil
+	return nil
 }
 
 func publishDirectVideo(ctx context.Context, j *mediaJob) (string, error) {
-	src, err := j.originalDirectVideo()
+	path, err := j.ownedVideoInput()
 	if err != nil {
 		return "", downloadDirectoryError(err)
 	}
-	if src == "" {
-		if err := clearDirectPublication(j.dir); err != nil {
-			return "", downloadDirectoryError(err)
-		}
+	if path == "" {
 		return "", application.ErrDirectoryUnavailable
 	}
-	return publishMediaOutput(ctx, j, src)
+	info, err := os.Lstat(path)
+	if err != nil {
+		return "", downloadDirectoryError(err)
+	}
+	if !info.Mode().IsRegular() {
+		return "", application.ErrDirectoryUnavailable
+	}
+	return publishMediaOutput(ctx, j, path)
 }
 
-func (j *mediaJob) moveDirectVideo(ctx context.Context, src, dest string) error {
-	original, err := j.originalDirectVideo()
-	if err != nil {
-		return err
-	}
-	if original != src {
-		return fs.ErrInvalid
-	}
-	// Reuse the completed aria2 file on the destination filesystem. No public
-	// pathname is unlinked during queue acknowledgement or task removal.
-	if err := renameNew(src, dest); err == nil || errors.Is(err, fs.ErrExist) {
-		return err
-	}
-	owned, err := j.ensureVideoInput()
-	if err != nil {
-		return err
-	}
-	if src != owned {
-		// An ordinary rename is safe inside the task's private directory.
-		// A later hard-link or copy fallback can leave only a private duplicate.
-		if err := os.Rename(src, owned); err != nil {
-			return err
-		}
-		if err := errors.Join(persistence.SyncDirectory(filepath.Dir(owned)), persistence.SyncDirectory(filepath.Dir(src))); err != nil {
-			return err
-		}
-	}
-	return publishNewFile(ctx, owned, dest)
-}
-
-// Called only after the receipt verifier proved the public output is absent
-// or changed. Release a stale stopped GID before re-enqueuing missing bytes.
-func (c *Client) recoverDirectInput(ctx context.Context, j *mediaJob) error {
-	src, err := j.originalDirectVideo()
+// A successful fallback may retain a private hard link, so compare its bytes
+// to the receipt before using it to replace a missing or changed public output.
+func (c *Client) recoverDirectInput(ctx context.Context, j *mediaJob, receipt publicationIntent) error {
+	src, err := j.ownedVideoInput()
 	if err != nil {
 		return downloadDirectoryError(err)
 	}
 	if src != "" {
-		return nil
+		digest, size, err := hashOutput(ctx, src)
+		if err == nil && size == receipt.Size && digest == receipt.SHA256 {
+			return nil
+		}
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return downloadDirectoryError(err)
+		}
+		if err := resetVideoInput(src); err != nil {
+			return downloadDirectoryError(err)
+		}
 	}
 	if err := c.call(ctx, "aria2.removeDownloadResult", []any{j.spec.ID}, nil); err != nil && !missingGID(err, j.spec.ID) {
 		return err
 	}
 	if err := clearDirectPublication(j.dir); err != nil {
+		return downloadDirectoryError(err)
+	}
+	return nil
+}
+
+func (j *mediaJob) needsLegacyVideoInput() (bool, error) {
+	if j.spec.LegacyVideoPath == "" {
+		return false, nil
+	}
+	if _, err := os.Stat(filepath.Join(j.videoInputCache(), "initialized")); !errors.Is(err, fs.ErrNotExist) {
+		return false, err
+	}
+	for _, file := range []string{j.spec.LegacyVideoPath, j.spec.LegacyVideoPath + ".aria2"} {
+		info, err := os.Lstat(file)
+		if errors.Is(err, fs.ErrNotExist) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if !info.Mode().IsRegular() || info.Size() == 0 {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+// Copy a confirmed pre-upgrade checkpoint in the bounded background worker.
+// The user's original partial and control file are never moved or modified.
+func (j *mediaJob) importLegacyVideo(ctx context.Context) error {
+	dst, err := j.ensureVideoInput()
+	if err != nil {
+		return downloadDirectoryError(err)
+	}
+	if err := resetVideoInput(dst); err != nil {
+		return downloadDirectoryError(err)
+	}
+	for _, suffix := range []string{"", ".aria2"} {
+		src, err := os.Open(j.spec.LegacyVideoPath + suffix)
+		if err != nil {
+			return downloadDirectoryError(err)
+		}
+		out, err := os.OpenFile(dst+suffix, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		if err != nil {
+			src.Close()
+			return downloadDirectoryError(err)
+		}
+		_, err = io.Copy(out, cancellableReader{src, ctx})
+		if err = errors.Join(err, src.Close(), out.Sync(), out.Close()); err != nil {
+			return downloadDirectoryError(err)
+		}
+	}
+	if err := persistence.SyncDirectory(filepath.Dir(dst)); err != nil {
+		return downloadDirectoryError(err)
+	}
+	if err := persistence.WriteAtomic(filepath.Join(j.videoInputCache(), "initialized"), nil); err != nil {
 		return downloadDirectoryError(err)
 	}
 	return nil

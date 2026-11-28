@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -117,6 +118,64 @@ func TestDirectVideoCollisionRecoversUnconfirmedPublication(t *testing.T) {
 				if got, err := os.ReadFile(target); err != nil || string(got) != "user bytes" {
 					t.Fatal("changed user's replacement", err)
 				}
+			}
+		})
+	}
+}
+
+func TestDirectVideoNeverAdoptsFileReplacedBeforeFirstPoll(t *testing.T) {
+	for _, replacement := range []string{"other", "a longer user file"} {
+		t.Run(replacement, func(t *testing.T) {
+			t.Parallel()
+			s, _, state := downloadServiceWithClient(t)
+			dir := s.Snapshot().Directory
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasSuffix(r.URL.Path, ".mp4") {
+					fmt.Fprint(w, "video")
+				} else {
+					fmt.Fprint(w, "subtitle")
+				}
+			}))
+			defer server.Close()
+			sel := application.VideoSelection{Title: "Clip", Format: application.VideoFormat{URL: server.URL + "/clip.mp4", Extension: "mp4"}, Subtitle: &application.VideoSubtitle{URL: server.URL + "/sub.vtt", Language: "en", Extension: "vtt"}}
+			if _, err := s.AddVideos(t.Context(), []application.VideoSelection{sel}, dir, 0, application.NetworkSettings{}); err != nil {
+				t.Fatal(err)
+			}
+			rows := s.Snapshot().Tasks
+			rpc := testAria2RPC(t, state)
+			for deadline := time.Now().Add(8 * time.Second); ; {
+				var raw struct{ Status string }
+				rpc("tellStatus", &raw, rows[0].ID, []string{"status"})
+				if raw.Status == "complete" {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("raw download did not finish", raw.Status)
+				}
+				time.Sleep(25 * time.Millisecond)
+			}
+			original := filepath.Join(dir, "Clip.mp4")
+			other := filepath.Join(dir, "user-file")
+			if err := os.WriteFile(other, []byte(replacement), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Rename(other, original); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "Clip.en.vtt"), []byte("user subtitle"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			terminal := func(v application.TaskDTO) bool { return v.Status == "complete" || v.Status == "error" }
+			movie := awaitTask(t, s, rows[0].ID, terminal)
+			sub := awaitTask(t, s, rows[1].ID, terminal)
+			if got, err := os.ReadFile(original); err != nil || string(got) != replacement {
+				t.Error("replacement was moved or changed", err, string(got))
+			}
+			if got, err := os.ReadFile(movie.Path); movie.Status != "complete" || filepath.Base(movie.Path) != "Clip.1.mp4" || err != nil || string(got) != "video" {
+				t.Fatal(movie, string(got), err)
+			}
+			if filepath.Base(sub.Path) != "Clip.1.en.vtt" {
+				t.Fatal(sub)
 			}
 		})
 	}

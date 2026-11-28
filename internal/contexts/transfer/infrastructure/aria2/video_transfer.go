@@ -112,7 +112,22 @@ func (c *Client) enqueueMedia(ctx context.Context, s application.TransferSpec) e
 			return err
 		}
 	}
-	if receipt == nil {
+	pendingIntent := false
+	migrate := false
+	if receipt == nil && s.DirectVideo {
+		receipt, err = j.directPublicationIntent()
+		if err != nil {
+			return err
+		}
+		pendingIntent = receipt != nil
+		if receipt == nil {
+			migrate, err = j.needsLegacyVideoInput()
+			if err != nil {
+				return downloadDirectoryError(err)
+			}
+		}
+	}
+	if receipt == nil && !migrate {
 		if _, err := c.prepareMedia(ctx, j); err != nil {
 			return err
 		}
@@ -122,22 +137,22 @@ func (c *Client) enqueueMedia(ctx context.Context, s application.TransferSpec) e
 		c.media.jobs = map[string]*mediaJob{}
 	}
 	c.media.jobs[s.ID] = j
-	if receipt != nil {
-		c.startReceiptCheck(j, *receipt, legacyAttempt)
+	if receipt != nil || migrate {
+		c.startMediaPreparation(j, receipt, legacyAttempt, pendingIntent)
 	}
 	c.media.mu.Unlock()
 	return nil
 }
 
 // Caller holds the media lock.
-func (c *Client) startReceiptCheck(j *mediaJob, receipt publicationIntent, legacyAttempt bool) {
+func (c *Client) startMediaPreparation(j *mediaJob, receipt *publicationIntent, legacyAttempt, pendingIntent bool) {
 	if c.media.checks == nil {
 		c.media.checks = make(chan struct{}, 2)
 	}
 	j.checking = true
 	verifyCtx, cancel := context.WithCancel(context.Background())
 	j.cancel, j.done = cancel, make(chan struct{})
-	go c.checkReceipt(verifyCtx, j, receipt, legacyAttempt)
+	go c.prepareRestoredMedia(verifyCtx, j, receipt, legacyAttempt, pendingIntent)
 }
 
 // RecheckMedia is requested on the first poll after a completed queue save failed.
@@ -155,7 +170,7 @@ func (c *Client) RecheckMedia(id string) {
 		return
 	}
 	if receipt != nil {
-		c.startReceiptCheck(j, *receipt, false)
+		c.startMediaPreparation(j, receipt, false, false)
 	}
 }
 
@@ -164,13 +179,7 @@ func (c *Client) RecheckMedia(id string) {
 func (c *Client) prepareMedia(ctx context.Context, j *mediaJob) (bool, error) {
 	cache, s := j.dir, j.spec
 	if s.DirectVideo {
-		if _, err := os.Stat(filepath.Join(cache, directInputJournal)); errors.Is(err, os.ErrNotExist) {
-			return true, c.enqueueFile(ctx, s)
-		} else if err != nil {
-			return false, downloadDirectoryError(err)
-		}
-		_, err := mediaInputReady(cache, true)
-		return false, err
+		return c.prepareDirectVideo(ctx, j)
 	}
 	if ready, err := os.Stat(filepath.Join(cache, "ready")); errors.Is(err, os.ErrNotExist) {
 		if s.Media == nil {
@@ -205,15 +214,24 @@ func (c *Client) prepareMedia(ctx context.Context, j *mediaJob) (bool, error) {
 	return false, nil
 }
 
-func (c *Client) checkReceipt(ctx context.Context, j *mediaJob, receipt publicationIntent, legacyAttempt bool) {
+func (c *Client) prepareRestoredMedia(ctx context.Context, j *mediaJob, receipt *publicationIntent, legacyAttempt, pendingIntent bool) {
 	var filename string
 	var err error
 	select {
 	case c.media.checks <- struct{}{}:
-		if legacyAttempt {
-			filename, err = j.adoptSubtitleReceipt(ctx, receipt)
-		} else {
+		switch {
+		case receipt == nil:
+			err = j.importLegacyVideo(ctx)
+		case legacyAttempt:
+			filename, err = j.adoptSubtitleReceipt(ctx, *receipt)
+		default:
 			filename, err = receipt.match(ctx, j.spec.Directory)
+			if err == nil && filename != "" && pendingIntent {
+				filename, err = receipt.confirm(j)
+			}
+			if err == nil && filename == "" && j.spec.DirectVideo {
+				err = c.recoverDirectInput(ctx, j, *receipt)
+			}
 		}
 		<-c.media.checks
 	case <-ctx.Done():
@@ -223,12 +241,7 @@ func (c *Client) checkReceipt(ctx context.Context, j *mediaJob, receipt publicat
 	pending.spec.Paused = true
 	var queued bool
 	if err == nil && filename == "" {
-		if j.spec.DirectVideo {
-			err = c.recoverDirectInput(ctx, j)
-		}
-		if err == nil {
-			queued, err = c.prepareMedia(ctx, &pending)
-		}
+		queued, err = c.prepareMedia(ctx, &pending)
 	}
 	c.media.mu.Lock()
 	defer c.media.mu.Unlock()
@@ -374,17 +387,6 @@ func (g *mediaJobs) observe(all []application.Observation) []application.Observa
 		}
 		ready := false
 		if !j.checking && j.result == nil {
-			if j.spec.DirectVideo {
-				passthrough, err := j.observeDirectVideo(o)
-				if err != nil {
-					j.result = &application.Observation{ID: id, Name: j.spec.OutputName, Status: "error", Failure: string(application.CodeOf(err)), Error: err.Error()}
-				} else if passthrough {
-					if !found {
-						all = append(all, o)
-					}
-					continue
-				}
-			}
 			inputComplete := o.Status == "complete" && j.result == nil
 			if inputComplete {
 				// Only publication completes the public task.

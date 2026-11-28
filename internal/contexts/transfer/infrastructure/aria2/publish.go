@@ -222,7 +222,7 @@ func publishMediaOutput(ctx context.Context, j *mediaJob, tmp string) (string, e
 		if i > 0 {
 			out = fmt.Sprintf("%s.%d%s", strings.TrimSuffix(base, ext), i, ext)
 		}
-		taken, err := mediaNameOccupied(out, *j.subtitleSuffixes.Load(), true)
+		taken, err := mediaNameOccupied(out, *j.subtitleSuffixes.Load())
 		if err != nil {
 			return "", downloadDirectoryError(err)
 		}
@@ -233,11 +233,7 @@ func publishMediaOutput(ctx context.Context, j *mediaJob, tmp string) (string, e
 		if err = intent.save(j.dir, "publishing.json"); err != nil {
 			return "", err
 		}
-		if j.spec.DirectVideo {
-			err = j.moveDirectVideo(ctx, tmp, out)
-		} else {
-			err = publishNewFile(ctx, tmp, out)
-		}
+		err = publishNewFile(ctx, tmp, out)
 		if errors.Is(err, os.ErrExist) {
 			continue
 		} else if err != nil {
@@ -247,12 +243,9 @@ func publishMediaOutput(ctx context.Context, j *mediaJob, tmp string) (string, e
 	}
 }
 
-func mediaNameOccupied(path string, suffixes []string, includeMedia bool) (bool, error) {
+func mediaNameOccupied(path string, suffixes []string) (bool, error) {
 	stem := strings.TrimSuffix(path, filepath.Ext(path))
-	var candidates []string
-	if includeMedia {
-		candidates = append(candidates, path)
-	}
+	candidates := []string{path}
 	for _, suffix := range suffixes {
 		if !strings.HasPrefix(suffix, ".") || strings.ContainsAny(suffix, "/\\") {
 			return false, fs.ErrInvalid
