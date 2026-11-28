@@ -73,6 +73,19 @@ func (c *Client) enqueueMedia(ctx context.Context, s application.TransferSpec) e
 	if err := os.MkdirAll(cache, 0700); err != nil {
 		return downloadDirectoryError(err)
 	}
+	// Taking ownership after a retry or restart is the first safe time to reap
+	// the previous FFmpeg job's private scratch tracks.
+	entries, err := os.ReadDir(cache)
+	if err != nil {
+		return downloadDirectoryError(err)
+	}
+	for _, entry := range entries {
+		if entry.IsDir() && strings.HasPrefix(entry.Name(), "merge-") {
+			if err := os.RemoveAll(filepath.Join(cache, entry.Name())); err != nil {
+				return downloadDirectoryError(err)
+			}
+		}
+	}
 	j := &mediaJob{spec: s, dir: cache, paused: s.Paused}
 	published, _ := os.ReadFile(filepath.Join(cache, "output"))
 	if name := string(published); filepath.IsLocal(name) && filepath.Base(name) == name {

@@ -112,10 +112,21 @@ func TestRetryRecognizesOutputPublishedBeforeReceipt(t *testing.T) {
 			if err := os.Remove(receipt); err != nil {
 				t.Fatal(err)
 			}
+			// A hard exit also leaves FFmpeg's per-task concatenated input tracks.
+			scratch := filepath.Join(filepath.Dir(receipt), "merge-15421309")
+			if err := os.Mkdir(scratch, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(scratch, "0"), data, 0600); err != nil {
+				t.Fatal(err)
+			}
 			if err := svc.Execute(t.Context(), row.ID, application.Retry); err != nil {
 				t.Fatal(err)
 			}
 			end := awaitTask(t, svc, subID, func(row application.TaskDTO) bool { return row.Status == "complete" || row.Status == "error" })
+			if _, err := os.Stat(scratch); !os.IsNotExist(err) {
+				t.Errorf("orphaned merge tracks after recovery: %v", err)
+			}
 			expected := path
 			if replaced {
 				expected = filepath.Join(dest, "Clip.en.1.vtt")
