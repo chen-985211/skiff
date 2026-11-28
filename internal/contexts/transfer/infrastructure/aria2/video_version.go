@@ -62,8 +62,22 @@ type cachedPieceCheck struct {
 	version       domain.SourceVersion
 }
 
-// Older tasks can have neither a manifest snapshot nor any validators.
-// Compare their actual bytes before adopting the current representation.
+const mediaValidationIdle = 10 * time.Second
+
+type validationBody struct {
+	io.Reader
+	idle *time.Timer
+}
+
+func (b validationBody) Read(buf []byte) (int, error) {
+	n, err := b.Reader.Read(buf)
+	if n > 0 {
+		b.idle.Reset(mediaValidationIdle)
+	}
+	return n, err
+}
+
+// Compare actual bytes when metadata cannot establish the cached representation.
 func (p cachedPieceCheck) compareContents(ctx context.Context, client *http.Client) error {
 	file, err := os.Open(p.path)
 	if err != nil {
@@ -74,21 +88,32 @@ func (p cachedPieceCheck) compareContents(ctx context.Context, client *http.Clie
 	if err != nil {
 		return downloadDirectoryError(err)
 	}
+	local, remote := sha256.New(), sha256.New()
+	if _, err := io.Copy(local, cancellableReader{file, ctx}); err != nil {
+		return downloadDirectoryError(err)
+	}
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	idle := time.AfterFunc(mediaValidationIdle, func() { cancel(context.DeadlineExceeded) })
+	defer idle.Stop()
 	resp, err := openMediaSource(ctx, client, p.address)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
+	idle.Reset(mediaValidationIdle)
 	if resp.ContentLength >= 0 && resp.ContentLength != info.Size() {
 		return domain.ErrorCode(domain.SourceChanged)
 	}
-	local, remote := sha256.New(), sha256.New()
-	if _, err := io.Copy(local, cancellableReader{file, ctx}); err != nil {
-		return downloadDirectoryError(err)
-	}
-	n, err := io.Copy(remote, io.LimitReader(resp.Body, info.Size()+1))
+	n, err := io.Copy(remote, io.LimitReader(validationBody{resp.Body, idle}, info.Size()+1))
 	if err != nil {
-		return err
+		if cause := context.Cause(ctx); cause != nil {
+			return cause
+		}
+		if connectionInterrupted(err) {
+			return err
+		}
+		return application.Wrap(application.ErrVideoSource, err)
 	}
 	if n != info.Size() || !bytes.Equal(local.Sum(nil), remote.Sum(nil)) {
 		return domain.ErrorCode(domain.SourceChanged)
