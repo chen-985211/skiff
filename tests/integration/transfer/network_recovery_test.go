@@ -149,13 +149,15 @@ func TestNetworkRecoveryPreservesPartialWhenSourceRejectsResume(t *testing.T) {
 		{"changed", application.FailureSourceChanged},
 		{"changed-size", application.FailureSourceChanged},
 		{"no-range", application.FailureResumeUnsupported},
+		{"redirect", application.FailureSourceChanged},
+		{"redirect-after-probe", application.FailureSourceChanged},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			data := bytes.Repeat([]byte("protected\n"), 300000)
 			var reconnect atomic.Bool
 			source := recoverySource{handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Header.Get("Cookie") != "session=test" {
+				if tc.name != "redirect-after-probe" && r.Header.Get("Cookie") != "session=test" {
 					t.Error("lost task credentials")
 				}
 				w.Header().Set("ETag", `"original"`)
@@ -165,6 +167,17 @@ func TestNetworkRecoveryPreservesPartialWhenSourceRejectsResume(t *testing.T) {
 				}
 				if reconnect.Load() {
 					switch tc.name {
+					case "redirect", "redirect-after-probe":
+						if r.URL.Path == "/protected.bin" {
+							var start, end int64
+							n, _ := fmt.Sscanf(r.Header.Get("Range"), "bytes=%d-%d", &start, &end)
+							if tc.name == "redirect" || n != 2 || start != end {
+								http.Redirect(w, r, "/replacement.bin", http.StatusFound)
+								return
+							}
+						} else {
+							payload = bytes.Repeat([]byte{'x'}, len(data))
+						}
 					case "login":
 						w.WriteHeader(http.StatusForbidden)
 						return
@@ -180,7 +193,11 @@ func TestNetworkRecoveryPreservesPartialWhenSourceRejectsResume(t *testing.T) {
 			})}
 			source.connect(t)
 			svc := downloadService(t)
-			if _, err := svc.AddWithOptions(t.Context(), source.server.URL+"/protected.bin", svc.Snapshot().Directory, application.AddOptions{Headers: "Cookie: session=test"}); err != nil {
+			options := application.AddOptions{Headers: "Cookie: session=test"}
+			if tc.name == "redirect-after-probe" {
+				options = application.AddOptions{Network: application.NetworkSettings{Mode: "direct"}}
+			}
+			if _, err := svc.AddWithOptions(t.Context(), source.server.URL+"/protected.bin", svc.Snapshot().Directory, options); err != nil {
 				t.Fatal(err)
 			}
 			id := svc.Snapshot().Tasks[0].ID

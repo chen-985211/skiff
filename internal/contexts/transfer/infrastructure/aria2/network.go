@@ -148,7 +148,7 @@ func needsLocalRoute(s application.TransferSpec) bool {
 	if strings.HasPrefix(s.URL, "ftp://") {
 		return false
 	}
-	return s.Headers != "" || s.Network.Mode == "manual" || s.Network.Mode != "direct" && systemHasProxy()
+	return s.CheckpointResource != "" || s.Headers != "" || s.Network.Mode == "manual" || s.Network.Mode != "direct" && systemHasProxy()
 }
 func engineNetwork(s application.TransferSpec, options map[string]string) error {
 	options["async-dns"] = "true"

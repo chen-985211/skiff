@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"path"
 	"skiff/internal/contexts/transfer/application"
+	"skiff/internal/contexts/transfer/domain"
 	"strings"
 	"sync"
 	"time"
@@ -69,6 +70,14 @@ func (g *downloadRoutes) revoke(id string) {
 	delete(g.byToken, g.byID[id])
 	delete(g.byID, id)
 }
+func (g *downloadRoutes) recordFailure(id, token string, code application.ErrorCode) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.byID[id] == token {
+		g.failures[id] = code
+	}
+}
+
 func (g *downloadRoutes) stoppedFailure(id string) application.ErrorCode {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -128,11 +137,7 @@ func (g *downloadRoutes) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		if err != nil {
 			if code := application.CodeOf(err); code != application.ErrUnexpected && r.Context().Err() == nil {
-				g.mu.Lock()
-				if g.byID[s.ID] == token {
-					g.failures[s.ID] = code
-				}
-				g.mu.Unlock()
+				g.recordFailure(s.ID, token, code)
 			}
 			panic(http.ErrAbortHandler)
 		}
@@ -169,6 +174,15 @@ func (g *downloadRoutes) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer resp.Body.Close()
+	// A redirect may change between the recovery probe and aria2's actual range request.
+	if s.CheckpointResource != "" && (resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusPartialContent) {
+		current := responseVersion(resp)
+		if current.Resource != s.CheckpointResource || s.Version.Changed(current) {
+			g.recordFailure(s.ID, token, domain.SourceChanged)
+			w.WriteHeader(http.StatusPreconditionFailed)
+			return
+		}
+	}
 	for _, k := range []string{"Content-Disposition", "Content-Length", "Content-Range", "Content-Type", "Accept-Ranges", "Etag", "Last-Modified", "Content-Encoding", "Retry-After"} {
 		if v := resp.Header.Get(k); v != "" {
 			w.Header().Set(k, v)

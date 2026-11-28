@@ -77,7 +77,11 @@ func (c *Client) ProbeResume(ctx context.Context, s application.TransferSpec, co
 			_, length, _ := strings.Cut(rangeValue, "/")
 			size, _ = strconv.ParseInt(length, 10, 64)
 		}
-		if s.Version.Changed(responseVersion(resp)) || completed > 0 && total > 0 && size > 0 && size != total {
+		current := responseVersion(resp)
+		if completed > 0 && s.Version.Resource != "" && current.Resource != s.Version.Resource {
+			return false, domain.ErrorCode(domain.SourceChanged)
+		}
+		if s.Version.Changed(current) || completed > 0 && total > 0 && size > 0 && size != total {
 			return false, domain.ErrorCode(domain.SourceChanged)
 		}
 		if resp.StatusCode == http.StatusRequestedRangeNotSatisfiable || completed > 0 && (resp.StatusCode != http.StatusPartialContent || !strings.HasPrefix(rangeValue, "bytes "+offset+"-")) {
