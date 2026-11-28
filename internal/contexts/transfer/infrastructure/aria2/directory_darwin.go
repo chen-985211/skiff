@@ -19,3 +19,7 @@ func directoryWriteAccess(dir string, createSubdirectory bool) error {
 func isVolumeFull(err error) bool {
 	return errors.Is(err, unix.ENOSPC)
 }
+
+func renameNew(src, dst string) error {
+	return unix.RenamexNp(src, dst, unix.RENAME_EXCL)
+}

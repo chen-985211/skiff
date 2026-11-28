@@ -8,15 +8,7 @@ import (
 )
 
 func directoryWriteAccess(dir string, createSubdirectory bool) error {
-	// Use the extended Win32 spelling for absolute paths, including long UNC paths.
-	switch {
-	case strings.HasPrefix(dir, `\\?\`), strings.HasPrefix(dir, `\\.\`):
-	case strings.HasPrefix(dir, `\\`):
-		dir = `\\?\UNC\` + dir[2:]
-	default:
-		dir = `\\?\` + dir
-	}
-	path, err := windows.UTF16PtrFromString(dir)
+	path, err := nativePath(dir)
 	if err != nil {
 		return err
 	}
@@ -31,6 +23,30 @@ func directoryWriteAccess(dir string, createSubdirectory bool) error {
 		return err
 	}
 	return windows.CloseHandle(handle)
+}
+
+func nativePath(dir string) (*uint16, error) {
+	// Use the extended Win32 spelling for absolute paths, including long UNC paths.
+	switch {
+	case strings.HasPrefix(dir, `\\?\`), strings.HasPrefix(dir, `\\.\`):
+	case strings.HasPrefix(dir, `\\`):
+		dir = `\\?\UNC\` + dir[2:]
+	default:
+		dir = `\\?\` + dir
+	}
+	return windows.UTF16PtrFromString(dir)
+}
+
+func renameNew(src, dst string) error {
+	from, err := nativePath(src)
+	if err != nil {
+		return err
+	}
+	to, err := nativePath(dst)
+	if err != nil {
+		return err
+	}
+	return windows.MoveFile(from, to)
 }
 
 func isVolumeFull(err error) bool {

@@ -347,7 +347,7 @@ func mergeMedia(ctx context.Context, j *mediaJob) (string, error) {
 		if i > 0 {
 			out = fmt.Sprintf("%s.%d%s", strings.TrimSuffix(base, ext), i, ext)
 		}
-		if err := os.Link(tmp, out); err == nil {
+		if err := publishNewFile(ctx, tmp, out); err == nil {
 			if e := persistence.WriteAtomic(filepath.Join(j.dir, "output"), []byte(filepath.Base(out))); e != nil {
 				return "", downloadDirectoryError(e)
 			}

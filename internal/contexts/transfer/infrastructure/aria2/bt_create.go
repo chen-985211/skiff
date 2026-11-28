@@ -151,11 +151,7 @@ func (c *Client) WriteTorrent(ctx context.Context, source, dest string, trackers
 		return empty, err
 	}
 	if prior == nil {
-		// Publish only if the name is still free. Use an exclusive copy on filesystems without hard links.
-		err = os.Link(temp.Name(), dest)
-		if err != nil && !errors.Is(err, fs.ErrExist) {
-			err = copyNewTorrent(temp.Name(), dest)
-		}
+		err = publishNewFile(ctx, temp.Name(), dest)
 	} else {
 		now, e := os.Lstat(dest)
 		if e != nil || !os.SameFile(prior, now) || !prior.ModTime().Equal(now.ModTime()) {
@@ -164,21 +160,4 @@ func (c *Client) WriteTorrent(ctx context.Context, source, dest string, trackers
 		err = os.Rename(temp.Name(), dest)
 	}
 	return meta, err
-}
-func copyNewTorrent(src, dest string) error {
-	in, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-	out, err := os.OpenFile(dest, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if err != nil {
-		return err
-	}
-	_, err = io.Copy(out, in)
-	err = errors.Join(err, out.Sync(), out.Close())
-	if err != nil {
-		_ = os.Remove(dest)
-	}
-	return err
 }
