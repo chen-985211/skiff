@@ -190,7 +190,7 @@ func (s *Service) TorrentDetails(ctx context.Context, id string) (BTDetails, err
 func (s *Service) enqueue(ctx context.Context, spec TransferSpec) error {
 	if spec.SubtitleOwnerID != "" {
 		s.updateSubtitleSuffixes(spec.SubtitleOwnerID, spec.Directory)
-	} else if spec.Media != nil {
+	} else if spec.Media != nil || spec.DirectVideo {
 		spec.SubtitleSuffixes = s.subtitleSuffixes(spec.ID, spec.Directory)
 	}
 	if spec.TorrentHash != "" {

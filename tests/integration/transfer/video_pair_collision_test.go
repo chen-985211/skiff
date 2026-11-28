@@ -13,6 +13,7 @@ import (
 	"skiff/internal/contexts/transfer/infrastructure/persistence"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -153,5 +154,44 @@ func TestLateVideoCollisionKeepsEarlySubtitlesWithTheirMovie(t *testing.T) {
 				t.Fatal("overwrote the existing movie")
 			}
 		})
+	}
+}
+
+func TestDirectVideoNetworkRecoveryKeepsSubtitleName(t *testing.T) {
+	t.Parallel()
+	var online atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/movie.mp4" {
+			w.Header().Set("ETag", "\"movie\"")
+			if r.Method == "GET" && !online.Load() {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			fmt.Fprint(w, "movie")
+		} else {
+			fmt.Fprint(w, "subtitle")
+		}
+	}))
+	defer server.Close()
+	s := downloadService(t)
+	dir := s.Snapshot().Directory
+	sel := application.VideoSelection{Title: "Clip", Format: application.VideoFormat{URL: server.URL + "/movie.mp4", Extension: "mp4"}, Subtitle: &application.VideoSubtitle{URL: server.URL + "/en.vtt", Extension: "vtt", Language: "en"}}
+	if _, err := s.AddVideos(t.Context(), []application.VideoSelection{sel}, dir, 0, application.NetworkSettings{}); err != nil {
+		t.Fatal(err)
+	}
+	rows := s.Snapshot().Tasks
+	awaitTask(t, s, rows[0].ID, func(v application.TaskDTO) bool { return v.Status == "waiting_network" })
+	foreign := filepath.Join(dir, "Clip.en.vtt")
+	if err := os.WriteFile(foreign, []byte("existing subtitle"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	online.Store(true)
+	done := func(v application.TaskDTO) bool { return v.Status == "complete" || v.Status == "error" }
+	movie, sub := awaitTask(t, s, rows[0].ID, done), awaitTask(t, s, rows[1].ID, done)
+	if filepath.Base(movie.Path) != "Clip.1.mp4" || filepath.Base(sub.Path) != "Clip.1.en.vtt" {
+		t.Fatal(movie, sub)
+	}
+	if b, err := os.ReadFile(foreign); err != nil || string(b) != "existing subtitle" {
+		t.Fatal(string(b), err)
 	}
 }
