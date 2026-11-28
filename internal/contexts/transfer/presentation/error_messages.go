@@ -8,6 +8,7 @@ import (
 var transferErrorMessages = map[application.ErrorCode]string{
 	application.ErrVideoSource: "error.videoSource", application.ErrVideoTool: "error.videoTool", application.ErrVideoMerge: "error.videoMerge",
 	application.ErrAttachmentPageURL:          "error.attachmentPageURL",
+	application.ErrMediaCacheCleanup:          "error.mediaCacheCleanup",
 	application.ErrVideoManifestRead:          "error.videoManifestRead",
 	application.ErrVideoManifestSize:          "error.videoManifestSize",
 	application.ErrAttachmentPageRead:         "error.attachmentPageRead",

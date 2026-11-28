@@ -130,7 +130,7 @@ type Snapshot struct {
 // Call it from workers, never from the UI thread.
 type Service struct {
 	recheckMedia       map[string]bool
-	completedMedia     map[string]bool
+	completedMedia     map[string]error
 	probeCount         int
 	networkWait        map[string]*networkWait
 	readAttachments    AttachmentReader
@@ -152,7 +152,7 @@ type Service struct {
 type ServiceOption func(*Service)
 
 func New(engine Engine, repo Repository, directory string, nextID func() string, options ...ServiceOption) *Service {
-	s := &Service{recheckMedia: make(map[string]bool), completedMedia: make(map[string]bool), engine: engine, repo: repo, directory: directory, nextID: nextID, networkWait: make(map[string]*networkWait)}
+	s := &Service{recheckMedia: make(map[string]bool), completedMedia: make(map[string]error), engine: engine, repo: repo, directory: directory, nextID: nextID, networkWait: make(map[string]*networkWait)}
 	for _, option := range options {
 		option(s)
 	}
@@ -219,7 +219,7 @@ func (s *Service) Open(ctx context.Context) error {
 	for _, record := range state.Tasks {
 		s.tasks = append(s.tasks, domain.Restore(record))
 		if record.Status == domain.Complete && record.Media != nil && !record.RemovalPending {
-			s.completedMedia[record.ID] = true
+			s.completedMedia[record.ID] = nil
 		}
 	}
 	observations, err := s.engine.Observe(ctx)
@@ -293,7 +293,8 @@ func (s *Service) Open(ctx context.Context) error {
 	if err := s.persist(ctx); err != nil {
 		return err
 	}
-	return s.releaseCompletedMedia()
+	s.releaseCompletedMedia()
+	return nil
 }
 func (s *Service) Execute(ctx context.Context, id string, command Command) error {
 	s.mu.Lock()
@@ -469,6 +470,8 @@ func (s *Service) removeTask(ctx context.Context, index int) error {
 		s.tasks = slices.Insert(s.tasks, index, task)
 		return err
 	}
+	delete(s.completedMedia, r.ID)
+	delete(s.recheckMedia, r.ID)
 	return nil
 }
 
@@ -579,7 +582,7 @@ func (s *Service) refresh(ctx context.Context) ([]domain.Record, error) {
 			apply(&s.tasks[i], o)
 			after := s.tasks[i].Record()
 			if after.Media != nil && after.Status == domain.Complete && before.Status != domain.Complete {
-				s.completedMedia[after.ID] = true
+				s.completedMedia[after.ID] = nil
 				previousMedia[i] = beforeTask
 			}
 			if o.HTTPRejected && before.Status != domain.Failed && after.Status == domain.Failed && after.Completed > 0 && after.Version.Verified() {
@@ -589,7 +592,7 @@ func (s *Service) refresh(ctx context.Context) ([]domain.Record, error) {
 			transition = transition || before.Status != after.Status
 		}
 	}
-	if s.dirty && (transition || len(s.completedMedia) > 0 || time.Since(s.lastSave) > 3*time.Second) {
+	if s.dirty && (transition || len(previousMedia) > 0 || time.Since(s.lastSave) > 3*time.Second) {
 		if err := s.persist(ctx); err != nil {
 			// Other commands may save the queue before the next poll. Restore the
 			// last unconfirmed records and verify their public files on that poll.
@@ -602,25 +605,24 @@ func (s *Service) refresh(ctx context.Context) ([]domain.Record, error) {
 			return rejected, err
 		}
 	}
-	return rejected, s.releaseCompletedMedia()
+	s.releaseCompletedMedia()
+	return rejected, nil
 }
 
 // A cleanup failure can be retried without rolling back a successful queue save.
-func (s *Service) releaseCompletedMedia() error {
+func (s *Service) releaseCompletedMedia() {
 	cleaner, ok := s.engine.(interface{ AcknowledgeMedia(string) error })
 	if !ok {
 		clear(s.completedMedia)
-		return nil
+		return
 	}
-	var failures []error
 	for id := range s.completedMedia {
 		if err := cleaner.AcknowledgeMedia(id); err != nil {
-			failures = append(failures, Wrap(ErrDirectoryUnavailable, err))
+			s.completedMedia[id] = Wrap(ErrMediaCacheCleanup, err)
 		} else {
 			delete(s.completedMedia, id)
 		}
 	}
-	return errors.Join(failures...)
 }
 
 // Caller holds s.mu.
@@ -638,6 +640,9 @@ func (s *Service) Snapshot() Snapshot {
 	for _, task := range s.tasks {
 		r := task.Record()
 		dto := TaskDTO{VideoRecovery: s.videoRecovery(task), Merging: task.Merging(), Seeding: task.Seeding(), PeerLimit: r.PeerLimit, TorrentHash: r.TorrentHash, DownloadLimit: r.DownloadLimit, MirrorSource: r.MirrorSource, NeedsFTPLogin: r.Failure == domain.FTPLoginRequired, CanPrioritize: task.Allows(Prioritize), NextInQueue: task.NextInQueue(), Connections: task.Connections(), ConnectionLimit: r.ConnectionLimit, ID: r.ID, URL: r.URL, Name: r.Name, Directory: r.Directory, Path: r.Path, Status: string(r.Status), Error: r.Error, Failure: r.Failure, Total: r.Total, Completed: r.Completed, Speed: r.Speed, Progress: task.Progress(), CanPause: task.Allows(Pause), CanResume: task.Allows(Resume), CanRetry: task.Allows(Retry), CanRestart: task.Allows(Restart)}
+		if cleanup := s.completedMedia[r.ID]; cleanup != nil && r.Status == domain.Complete {
+			dto.Failure, dto.Error = string(ErrMediaCacheCleanup), cleanup.Error()
+		}
 		snap.Tasks = append(snap.Tasks, dto)
 		if r.Status == domain.Active {
 			snap.Active++

@@ -18,6 +18,7 @@
   "video.rediscoverReason": "無法繼續使用現有片段。已保留原下載，可重新尋找並選擇影片。",
   "video.sourceChanged": "影片來源已變更。原下載已保留，可重新尋找影片。",
   "video.retryMerge": "重試合併",
+  "error.mediaCacheCleanup": "檔案已儲存，暫存分段將於稍後清理。",
   "error.videoManifestRead": "無法讀取影片清單，請稍後再試。",
   "error.videoManifestSize": "影片清單超過 2 MiB。",
   "error.videoSource": "暫不支援此影片來源。請選取公開隨選影片。",

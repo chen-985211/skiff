@@ -18,6 +18,7 @@
   "video.rediscoverReason": "无法继续使用已有分段。已保留原下载，可重新查找并选择视频。",
   "video.sourceChanged": "视频来源已变化。原下载已保留，可重新查找视频。",
   "video.retryMerge": "重试合并",
+  "error.mediaCacheCleanup": "文件已保存，临时分段将在稍后清理。",
   "error.videoManifestRead": "无法读取视频清单，请稍后重试。",
   "error.videoManifestSize": "视频清单超过 2 MiB。",
   "error.videoSource": "此视频来源暂不支持。请选择公开的点播视频。",

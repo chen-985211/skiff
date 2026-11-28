@@ -231,6 +231,9 @@ func taskSize(t application.TaskDTO) string {
 
 func (v *View) taskProgress(c *ui.Context, p palette, t application.TaskDTO, color ui.Color, progress progressFrame) {
 	actionError := v.taskErrors[t.ID]
+	if actionError == nil && t.Failure == string(application.ErrMediaCacheCleanup) {
+		actionError = application.ErrMediaCacheCleanup
+	}
 	if progress.opacity == 0 {
 		inlineError(c, actionError)
 		return

@@ -25,6 +25,7 @@ const (
 
 // Application and adapter errors exposed by the transfer use cases.
 const (
+	ErrMediaCacheCleanup          ErrorCode = "MEDIA_CACHE_CLEANUP_PENDING"
 	ErrVideoManifestRead          ErrorCode = "VIDEO_MANIFEST_READ_FAILED"
 	ErrVideoManifestSize          ErrorCode = "VIDEO_MANIFEST_TOO_LARGE"
 	ErrVideoSource                ErrorCode = "VIDEO_SOURCE_UNSUPPORTED"
