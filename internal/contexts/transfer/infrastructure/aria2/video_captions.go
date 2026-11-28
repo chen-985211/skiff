@@ -3,13 +3,16 @@ package aria2
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"regexp"
+	"skiff/internal/contexts/transfer/domain"
+	"skiff/internal/contexts/transfer/infrastructure/persistence"
 	"strconv"
 	"strings"
-	"time"
 
 	"skiff/internal/contexts/transfer/application"
 )
@@ -28,7 +31,7 @@ func (m mediaPage) hlsSubtitle(ctx context.Context, u string, attrs map[string]s
 	case "vtt", "srt":
 		return s, true
 	case "m3u8":
-		data, base, _, err := m.resource(ctx, u, 2<<20)
+		data, base, manifest, err := m.manifest(ctx, u)
 		if err != nil {
 			return s, false
 		}
@@ -37,7 +40,7 @@ func (m mediaPage) hlsSubtitle(ctx context.Context, u string, attrs map[string]s
 			return s, false
 		}
 		s.Extension = "vtt"
-		s.Plan = &application.MediaPlan{WebVTT: true, Tracks: [][]string{pieces}}
+		s.Plan = &application.MediaPlan{WebVTT: true, Tracks: [][]string{pieces}, Manifests: []domain.MediaManifest{manifest}}
 		return s, true
 	}
 	return s, false
@@ -142,41 +145,85 @@ func (t *captionTrack) appendTo(out *bytes.Buffer, data []byte) error {
 	return nil
 }
 
-func serveWebVTT(w http.ResponseWriter, r *http.Request, s application.TransferSpec) error {
-	if len(s.Media.Tracks) != 1 {
-		return application.ErrVideoSource
+const maxCaptionSegment = 2 << 20
+const maxCaptionTrack = 16 << 20
+
+// Flush small subtitle chunks as they arrive. aria2 owns this private transfer,
+// including its bandwidth limit and timeout. Only checked cues reach the final file.
+type captionStream struct{ http.ResponseWriter }
+
+func (w captionStream) Write(b []byte) (int, error) {
+	n, err := w.ResponseWriter.Write(b)
+	if err == nil {
+		err = http.NewResponseController(w.ResponseWriter).Flush()
 	}
-	client := sourceClient(s)
+	return n, err
+}
+
+func (p *mediaPieces) fetchCaption(ctx context.Context, client *http.Client, address, name string, w http.ResponseWriter, completed int64) (int64, error) {
+	resp, err := openMediaSource(ctx, client, address)
+	if err != nil {
+		return 0, err
+	}
+	defer resp.Body.Close()
+	stream := mediaProgressWriter{captionStream{w}, &p.bytes}
+	data, err := io.ReadAll(io.TeeReader(io.LimitReader(resp.Body, maxCaptionSegment+1), stream))
+	if err != nil {
+		if connectionInterrupted(err) || ctx.Err() != nil {
+			return 0, err
+		}
+		return 0, application.Wrap(application.ErrVideoSource, err)
+	}
+	if len(data) > maxCaptionSegment {
+		return 0, application.ErrAttachmentPageSize
+	}
+	n := int64(len(data))
+	if completed+n > maxCaptionTrack {
+		return 0, application.ErrVideoSource
+	}
+	track := captionTrack{seen: map[string]bool{}}
+	if err := track.appendTo(&bytes.Buffer{}, data); err != nil {
+		return 0, err
+	}
+	if err := savePieceVersion(name, responseVersion(resp)); err != nil {
+		return 0, downloadDirectoryError(err)
+	}
+	if err := persistence.WriteAtomic(name, data); err != nil {
+		return 0, downloadDirectoryError(err)
+	}
+	return n, nil
+}
+
+func publishCaptions(ctx context.Context, j *mediaJob) (string, error) {
+	if j.pieces == nil || len(j.spec.Media.Tracks) != 1 {
+		return "", application.ErrVideoSource
+	}
 	var out bytes.Buffer
 	out.WriteString("WEBVTT\n\n")
 	track := captionTrack{seen: map[string]bool{}}
-	var size int
-	for _, address := range s.Media.Tracks[0] {
-		resp, err := openMediaSource(r.Context(), client, address)
+	for i := range j.spec.Media.Tracks[0] {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		data, err := os.ReadFile(j.pieces.path(0, i))
 		if err != nil {
-			return err
-		}
-		const maxSegment = 2 << 20
-		data, err := io.ReadAll(io.LimitReader(resp.Body, maxSegment+1))
-		resp.Body.Close()
-		if err != nil {
-			if !connectionInterrupted(err) {
-				return application.Wrap(application.ErrVideoSource, err)
-			}
-			return err
-		}
-		if len(data) > maxSegment {
-			return application.ErrAttachmentPageSize
-		}
-		size += len(data)
-		if size > 16<<20 {
-			return application.ErrVideoSource
+			return "", downloadDirectoryError(err)
 		}
 		if err := track.appendTo(&out, data); err != nil {
-			return err
+			return "", err
 		}
 	}
-	w.Header().Set("Content-Type", "text/vtt; charset=utf-8")
-	http.ServeContent(w, r, "subtitles.vtt", time.Time{}, bytes.NewReader(out.Bytes()))
-	return nil
+	if err := os.MkdirAll(j.spec.Directory, 0755); err != nil {
+		return "", downloadDirectoryError(err)
+	}
+	f, err := os.CreateTemp(j.spec.Directory, ".skiff-caption-*")
+	if err != nil {
+		return "", downloadDirectoryError(err)
+	}
+	defer os.Remove(f.Name())
+	_, err = f.Write(out.Bytes())
+	if err = errors.Join(err, f.Sync(), f.Close()); err != nil {
+		return "", downloadDirectoryError(err)
+	}
+	return publishMediaOutput(ctx, j, f.Name())
 }

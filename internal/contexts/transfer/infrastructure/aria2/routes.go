@@ -129,13 +129,7 @@ func (g *downloadRoutes) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.Media != nil {
-		var err error
-		if s.Media.WebVTT {
-			err = serveWebVTT(w, r, s)
-		} else {
-			err = route.pieces.serve(w, r, s)
-		}
-		if err != nil {
+		if err := route.pieces.serve(w, r, s); err != nil {
 			if code := application.CodeOf(err); code != application.ErrUnexpected && r.Context().Err() == nil {
 				g.recordFailure(s.ID, token, code)
 			}

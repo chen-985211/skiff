@@ -13,7 +13,7 @@ import (
 )
 
 func (c *Client) Enqueue(ctx context.Context, s application.TransferSpec) error {
-	if s.Media != nil && !s.Media.WebVTT {
+	if s.Media != nil {
 		return c.enqueueMedia(ctx, s)
 	}
 	if s.TorrentHash != "" {
@@ -68,7 +68,7 @@ func (c *Client) Enqueue(ctx context.Context, s application.TransferSpec) error 
 	if err := engineNetwork(s, options); err != nil {
 		return err
 	}
-	if s.Media != nil || needsLocalRoute(s) {
+	if needsLocalRoute(s) {
 		var err error
 		source, err = c.routes.register(s, nil)
 		if err != nil {

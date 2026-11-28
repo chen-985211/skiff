@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"skiff/internal/contexts/transfer/application"
 )
@@ -75,5 +76,40 @@ func TestSegmentedSubtitleFailureAndRecovery(t *testing.T) {
 				t.Fatalf("recovered subtitles %q, %v", b, err)
 			}
 		})
+	}
+}
+
+func TestLongSegmentedSubtitleKeepsMakingProgress(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, ".vtt") {
+			fmt.Fprint(w, "video")
+			return
+		}
+		select {
+		case <-r.Context().Done():
+			return
+		case <-time.After(7 * time.Second):
+			fmt.Fprintf(w, "WEBVTT\n\n00:00:00.000 --> 00:00:01.000\n%s\n", r.URL.Path)
+		}
+	}))
+	defer srv.Close()
+	s := downloadService(t)
+	var parts []string
+	for i := range 5 {
+		parts = append(parts, fmt.Sprintf("%s/%d.vtt", srv.URL, i))
+	}
+	sel := application.VideoSelection{Title: "Clip", Format: application.VideoFormat{URL: srv.URL + "/clip.mp4", Extension: "mp4"},
+		Subtitle: &application.VideoSubtitle{URL: srv.URL + "/captions.m3u8", Language: "en", Extension: "vtt", Plan: &application.MediaPlan{WebVTT: true, Tracks: [][]string{parts}}}}
+	if _, err := s.AddVideos(t.Context(), []application.VideoSelection{sel}, s.Snapshot().Directory, 0, application.NetworkSettings{}); err != nil {
+		t.Fatal(err)
+	}
+	id := s.Snapshot().Tasks[1].ID
+	row := awaitTaskWithin(t, s, id, 47*time.Second, func(row application.TaskDTO) bool {
+		return row.Status == "complete" || row.Status == "error" || row.Status == "waiting_network"
+	})
+	b, err := os.ReadFile(row.Path)
+	if row.Status != "complete" || err != nil || strings.Count(string(b), "WEBVTT") != 1 || strings.Count(string(b), ".vtt\n") != 5 {
+		t.Fatalf("long caption result: %s, %q, %v", row.Status, b, err)
 	}
 }

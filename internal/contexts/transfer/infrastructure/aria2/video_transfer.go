@@ -244,6 +244,9 @@ func (g *mediaJobs) fail(id string, code application.ErrorCode) {
 	}
 }
 func mergeMedia(ctx context.Context, j *mediaJob) (string, error) {
+	if j.spec.Media.WebVTT {
+		return publishCaptions(ctx, j)
+	}
 	tool := os.Getenv("SKIFF_FFMPEG_BINARY")
 	if tool == "" {
 		var err error
@@ -345,6 +348,10 @@ func mergeMedia(ctx context.Context, j *mediaJob) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
+	return publishMediaOutput(ctx, j, tmp)
+}
+
+func publishMediaOutput(ctx context.Context, j *mediaJob, tmp string) (string, error) {
 	base := filepath.Join(j.spec.Directory, j.spec.OutputName)
 	ext := filepath.Ext(base)
 	for i := 0; ; i++ {

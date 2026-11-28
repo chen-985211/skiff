@@ -123,7 +123,12 @@ func (p *mediaPieces) serve(w http.ResponseWriter, r *http.Request, s applicatio
 				checked = true
 			}
 			p.bytes.Store(size)
-			n, err := p.fetch(r.Context(), client, address, name, w)
+			var n int64
+			if s.Media.WebVTT {
+				n, err = p.fetchCaption(r.Context(), client, address, name, w, size)
+			} else {
+				n, err = p.fetch(r.Context(), client, address, name, w)
+			}
 			if err != nil {
 				p.bytes.Store(size)
 				return err

@@ -24,17 +24,14 @@ func (c *Client) ProbeResume(ctx context.Context, s application.TransferSpec, co
 	defer cancel()
 	address := s.URL
 	if s.Media != nil && len(s.Media.Tracks) > 0 && len(s.Media.Tracks[0]) > 0 {
-		address = s.Media.Tracks[0][0]
-		if !s.Media.WebVTT {
-			pieces := mediaPieces{dir: filepath.Join(c.mediaCache(s.ID), "pieces")}
-			var err error
-			address, _, err = pieces.next(ctx, s.Media.Tracks)
-			if err != nil {
-				return false, err
-			}
-			if address == "" {
-				return true, nil
-			}
+		pieces := mediaPieces{dir: filepath.Join(c.mediaCache(s.ID), "pieces")}
+		var err error
+		address, _, err = pieces.next(ctx, s.Media.Tracks)
+		if err != nil {
+			return false, err
+		}
+		if address == "" {
+			return true, nil
 		}
 		// Segments are committed whole. Probe the first missing object at its start.
 		completed, total = 0, 0
