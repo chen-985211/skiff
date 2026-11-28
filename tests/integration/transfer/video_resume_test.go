@@ -44,7 +44,7 @@ func TestReopeningMediaCacheReclaimsOnlyAbandonedPieces(t *testing.T) {
 func TestSegmentedVideoResumesAtInterruptedSegment(t *testing.T) {
 	dir := t.TempDir()
 	mediaTool(t, "ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=128x96:rate=8", "-t", "3", "-c:v", "libx264", "-g", "8", "-sc_threshold", "0", "-f", "hls", "-hls_time", "1", filepath.Join(dir, "film.m3u8"))
-	for _, mode := range []string{"pause", "offline"} {
+	for _, mode := range []string{"pause", "offline", "head-missing-tag"} {
 		t.Run(mode, func(t *testing.T) {
 			var firstGets atomic.Int32
 			var online atomic.Bool
@@ -52,12 +52,12 @@ func TestSegmentedVideoResumesAtInterruptedSegment(t *testing.T) {
 			second := make(chan struct{})
 			files := http.FileServer(http.Dir(dir))
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if strings.HasSuffix(r.URL.Path, ".ts") {
+				if strings.HasSuffix(r.URL.Path, ".ts") && (mode != "head-missing-tag" || r.Method != http.MethodHead) {
 					w.Header().Set("ETag", `"unchanged"`)
 				}
 				switch r.URL.Path {
 				case "/film0.ts":
-					if r.Method == http.MethodGet {
+					if r.Method == http.MethodGet && r.Header.Get("Range") == "" {
 						firstGets.Add(1)
 					}
 				case "/film1.ts":

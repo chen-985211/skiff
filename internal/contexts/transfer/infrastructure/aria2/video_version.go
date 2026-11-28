@@ -81,6 +81,11 @@ func verifyPiece(ctx context.Context, client *http.Client, v domain.SourceVersio
 				continue
 			}
 		case http.StatusPreconditionFailed:
+			// Some servers omit the representation's ETag on HEAD and reject
+			// the precondition even though a conditional GET still succeeds.
+			if method == http.MethodHead {
+				continue
+			}
 			return domain.ErrorCode(domain.SourceChanged)
 		case http.StatusOK, http.StatusPartialContent:
 			current := responseVersion(resp)
@@ -88,6 +93,9 @@ func verifyPiece(ctx context.Context, client *http.Client, v domain.SourceVersio
 				return domain.ErrorCode(domain.SourceChanged)
 			}
 			if v.ETag != "" && current.ETag == "" || v.LastModified != "" && current.LastModified == "" {
+				if method == http.MethodHead {
+					continue
+				}
 				return domain.ErrorCode(domain.CheckpointUnverified)
 			}
 			return nil
