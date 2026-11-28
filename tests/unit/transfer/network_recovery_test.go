@@ -18,6 +18,13 @@ type delayedProbeEngine struct {
 	probing, online chan struct{}
 }
 
+func (e *delayedProbeEngine) SetDownloadLimit(ctx context.Context, id string, rate int64) error {
+	if id != "" && e.addErr != nil {
+		return application.ErrTaskNotFound
+	}
+	return e.fakeEngine.SetDownloadLimit(ctx, id, rate)
+}
+
 func (e *delayedProbeEngine) ProbeResume(context.Context, application.TransferSpec, int64, int64) (application.ResumeProbe, error) {
 	close(e.probing)
 	<-e.online
@@ -71,8 +78,11 @@ func TestUserActionSupersedesInFlightNetworkProbe(t *testing.T) {
 					if err := s.Open(t.Context()); err != nil || !s.Snapshot().Tasks[0].CanResume {
 						t.Fatal("reopening while offline lost the pause", err)
 					}
+					if err := s.SetDownloadLimit(t.Context(), "transfer", 4096); err != nil || repo.state.Tasks[0].DownloadLimit != 4096 {
+						t.Fatal("could not save the detached rate", err)
+					}
 					e.addErr = nil
-					if err := s.Execute(t.Context(), "transfer", application.Resume); err != nil || len(e.enqueued) != 3 || e.enqueued[2].Paused {
+					if err := s.Execute(t.Context(), "transfer", application.Resume); err != nil || len(e.enqueued) != 3 || e.enqueued[2].Paused || e.enqueued[2].DownloadLimit != 4096 {
 						t.Fatal("manual resume did not reattach the checkpoint", err, e.enqueued)
 					}
 				}
