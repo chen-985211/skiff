@@ -236,7 +236,7 @@ func htmlVideos(doc *html.Node, base, source *url.URL) []videoEntry {
 				v.Title = field(n, "aria-label")
 			}
 			v.Target = source.Fragment != "" && source.Fragment == field(n, "id")
-			v.Duration = mediaDuration(field(n, "data-duration"))
+			v.Duration = int(parseMediaDuration(field(n, "data-duration")).Round(time.Second).Seconds())
 			v.sources = append(v.sources, sourceInfo(base, n))
 			for ch := range n.Descendants() {
 				switch ch.DataAtom {
@@ -352,7 +352,7 @@ func linkedVideos(item any, base *url.URL, out *[]videoEntry) {
 				if a, ok := obj["thumbnailUrl"].([]any); ok && len(a) > 0 {
 					poster, _ = a[0].(string)
 				}
-				*out = append(*out, videoEntry{PageVideo: application.PageVideo{Title: str("name"), Duration: mediaDuration(str("duration"))}, poster: mediaURL(base, poster), sources: []videoSource{{address: address}}})
+				*out = append(*out, videoEntry{PageVideo: application.PageVideo{Title: str("name"), Duration: int(parseMediaDuration(str("duration")).Round(time.Second).Seconds())}, poster: mediaURL(base, poster), sources: []videoSource{{address: address}}})
 			}
 		}
 		linkedVideos(obj["@graph"], base, out)
@@ -360,13 +360,13 @@ func linkedVideos(item any, base *url.URL, out *[]videoEntry) {
 		linkedVideos(obj["mainEntity"], base, out)
 	}
 }
-func mediaDuration(value string) int {
+func parseMediaDuration(value string) time.Duration {
 	value = strings.TrimSpace(value)
 	if seconds, err := strconv.ParseFloat(value, 64); err == nil && seconds > 0 && seconds < 1e9 {
-		return int(seconds + .5)
+		return time.Duration(seconds * float64(time.Second))
 	}
 	if d, e := time.ParseDuration(strings.ToLower(strings.TrimPrefix(value, "PT"))); e == nil && d > 0 {
-		return int(d.Round(time.Second).Seconds())
+		return d
 	}
 	return 0
 }

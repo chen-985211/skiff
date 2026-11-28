@@ -41,3 +41,23 @@ func TestVideoPageMetadataAndExplicitSelection(t *testing.T) {
 		}
 	}
 }
+
+func TestDASHKeepsFractionalPeriodWhenCountingSegments(t *testing.T) {
+	for _, tc := range []struct {
+		period, manifest string
+		ticks, count     int
+	}{{"", "PT2.4S", 2000, 2}, {"PT0.4S", "PT2S", 200, 2}, {"PT0.07S", "", 10, 7}} {
+		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			fmt.Fprintf(w, `<MPD mediaPresentationDuration="%s"><Period duration="%s"><AdaptationSet contentType="video"><SegmentTemplate timescale="1000" duration="%d" media="part-$Number$.m4s"/><Representation id="v"/></AdaptationSet></Period></MPD>`, tc.manifest, tc.period, tc.ticks)
+		}))
+		vs, err := aria2.ReadVideos(t.Context(), s.URL+"/movie.mpd", application.NetworkSettings{})
+		s.Close()
+		if err != nil || len(vs) != 1 || len(vs[0].Formats) != 1 {
+			t.Fatalf("discovery: %v %v", vs, err)
+		}
+		parts := vs[0].Formats[0].Plan.Tracks[0]
+		if len(parts) != tc.count || parts[len(parts)-1] != fmt.Sprintf("%s/part-%d.m4s", s.URL, tc.count) {
+			t.Errorf("period %q, MPD %q: got %v, want %d segments", tc.period, tc.manifest, parts, tc.count)
+		}
+	}
+}

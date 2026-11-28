@@ -10,6 +10,7 @@ import (
 	"skiff/internal/contexts/transfer/application"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type dashPoint struct {
@@ -76,7 +77,7 @@ func dashBase(parent *url.URL, ref string) *url.URL {
 
 var dashVar = regexp.MustCompile(`\$(Number|Time|Bandwidth|RepresentationID)(?:%0([1-9][0-9]?)d)?\$|\$\$`)
 
-func dashParts(base *url.URL, set dashSet, rep dashRep, seconds float64) []string {
+func dashParts(base *url.URL, set dashSet, rep dashRep, duration time.Duration) []string {
 	if base == nil {
 		return nil
 	}
@@ -172,7 +173,7 @@ func dashParts(base *url.URL, set dashSet, rep dashRep, seconds float64) []strin
 	}
 	points := tmpl.Timeline
 	if len(points) == 0 {
-		if tmpl.Duration <= 0 || seconds <= 0 {
+		if tmpl.Duration <= 0 || duration <= 0 {
 			return nil
 		}
 		points = []dashPoint{{D: tmpl.Duration, R: -1}}
@@ -187,7 +188,7 @@ func dashParts(base *url.URL, set dashSet, rep dashRep, seconds float64) []strin
 		}
 		count := int64(p.R) + 1
 		if p.R < 0 {
-			end := int64(math.Ceil(seconds*float64(scale))) + tmpl.Offset
+			end := int64(math.Ceil(float64(duration)*float64(scale)/float64(time.Second))) + tmpl.Offset
 			if i+1 < len(points) && points[i+1].T != nil {
 				end = *points[i+1].T
 			}
@@ -219,9 +220,9 @@ func (m mediaPage) dash(ctx context.Context, address string) ([]application.Vide
 	}
 	p := doc.Periods[0]
 	base = dashBase(dashBase(base, doc.Base), p.Base)
-	dur := mediaDuration(p.Duration)
+	dur := parseMediaDuration(p.Duration)
 	if dur == 0 {
-		dur = mediaDuration(doc.Duration)
+		dur = parseMediaDuration(doc.Duration)
 	}
 	var video, audio []application.VideoFormat
 	var subs []application.VideoSubtitle
@@ -248,7 +249,7 @@ func (m mediaPage) dash(ctx context.Context, address string) ([]application.Vide
 			if kind == "" {
 				kind, _, _ = strings.Cut(mime, "/")
 			}
-			parts := dashParts(u, set, r, float64(dur))
+			parts := dashParts(u, set, r, dur)
 			if len(parts) == 0 {
 				continue
 			}
@@ -280,5 +281,5 @@ func (m mediaPage) dash(ctx context.Context, address string) ([]application.Vide
 	if len(audio)+len(video) == 0 {
 		return nil, 0, nil, application.ErrVideoSource
 	}
-	return append(video, audio...), dur, subs, nil
+	return append(video, audio...), int(dur.Round(time.Second).Seconds()), subs, nil
 }
