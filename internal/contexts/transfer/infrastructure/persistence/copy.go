@@ -19,10 +19,19 @@ func CopyNewFile(dest string, source io.Reader) error {
 	}
 	_, err = io.Copy(out, source)
 	err = errors.Join(err, out.Sync(), out.Close())
-	if err != nil {
-		if current, statErr := os.Lstat(dest); statErr == nil && os.SameFile(created, current) {
+	current, statErr := os.Lstat(dest)
+	if statErr == nil && os.SameFile(created, current) {
+		if err != nil {
 			_ = os.Remove(dest)
 		}
+		return err
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
+		return statErr
+	}
+	// The copied bytes no longer live at dest. Let the publisher reserve a fresh name.
+	return &os.PathError{Op: "publish", Path: dest, Err: os.ErrExist}
 }

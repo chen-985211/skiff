@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"testing/iotest"
 
@@ -16,12 +17,17 @@ import (
 )
 
 func TestExclusiveCopyCleansOnlyItsOwnPartialFile(t *testing.T) {
-	for _, replace := range []bool{false, true} {
+	for _, scenario := range []struct{ replace, interrupt bool }{{false, true}, {true, true}, {true, false}} {
+		replace := scenario.replace
 		dest := filepath.Join(t.TempDir(), "output.mp4")
 		started, resume := io.Pipe()
 		interrupted := errors.New("transfer interrupted")
 		done := make(chan error, 1)
-		go func() { done <- persistence.CopyNewFile(dest, io.MultiReader(started, iotest.ErrReader(interrupted))) }()
+		var input io.Reader = started
+		if scenario.interrupt {
+			input = io.MultiReader(started, iotest.ErrReader(interrupted))
+		}
+		go func() { done <- persistence.CopyNewFile(dest, input) }()
 		// Once the read completes, the copier owns an open destination.
 		if _, err := io.Copy(resume, strings.NewReader("partial data")); err != nil {
 			t.Fatal(err)
@@ -30,7 +36,8 @@ func TestExclusiveCopyCleansOnlyItsOwnPartialFile(t *testing.T) {
 			if err := os.Rename(dest, dest+".moved"); err != nil {
 				resume.Close()
 				<-done
-				if runtime.GOOS == "windows" && errors.Is(err, os.ErrPermission) {
+				// Windows filesystems can reject renaming an open file with ERROR_SHARING_VIOLATION.
+				if runtime.GOOS == "windows" && (errors.Is(err, os.ErrPermission) || errors.Is(err, syscall.Errno(32))) {
 					t.Skip("the filesystem prevents replacing an open destination")
 				}
 				t.Fatal(err)
@@ -42,8 +49,12 @@ func TestExclusiveCopyCleansOnlyItsOwnPartialFile(t *testing.T) {
 			}
 		}
 		resume.Close()
-		if err := <-done; !errors.Is(err, interrupted) {
-			t.Fatal(err)
+		wantErr := interrupted
+		if !scenario.interrupt {
+			wantErr = os.ErrExist
+		}
+		if err := <-done; !errors.Is(err, wantErr) {
+			t.Fatalf("copy result %v, want %v", err, wantErr)
 		}
 		got, err := os.ReadFile(dest)
 		if replace && (err != nil || string(got) != "someone else's file") || !replace && !errors.Is(err, os.ErrNotExist) {
