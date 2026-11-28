@@ -85,6 +85,9 @@ func (c *Client) enqueueMedia(ctx context.Context, s application.TransferSpec) e
 	if err := cleanTargetScratch(cache); err != nil {
 		return downloadDirectoryError(err)
 	}
+	if err := selectDirectAttempt(cache, s.SubtitleAttempt); err != nil {
+		return downloadDirectoryError(err)
+	}
 	entries, err := os.ReadDir(cache)
 	if err != nil {
 		return downloadDirectoryError(err)

@@ -8,6 +8,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+
+	"skiff/internal/contexts/transfer/infrastructure/persistence"
 )
 
 // Replace the immutable list read by the publisher when it chooses a group name.
@@ -28,6 +30,29 @@ func (c *Client) BindSubtitleName(id, name string) {
 		j.spec.OutputName = name
 		j.awaitingName = false
 	}
+}
+
+// The queue records the new attempt before touching the engine. Invalidate
+// previous publication metadata before acknowledging that attempt in the cache.
+// Repeating after a crash leaves the separately named partial inputs intact.
+func selectDirectAttempt(cache, attempt string) error {
+	if attempt == "" {
+		return nil
+	}
+	marker := filepath.Join(cache, "direct-attempt")
+	current, err := os.ReadFile(marker)
+	if err == nil && string(current) == attempt {
+		return nil
+	}
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	for _, name := range []string{"ready", "output", "publishing.json", "acknowledged"} {
+		if err := os.Remove(filepath.Join(cache, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	return persistence.WriteAtomic(marker, []byte(attempt))
 }
 
 func directCaptionPath(cache, attempt string) string {
