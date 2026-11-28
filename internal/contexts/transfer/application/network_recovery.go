@@ -84,7 +84,7 @@ func (s *Service) checkNetwork(ctx context.Context, probe recoveryProbe) error {
 		wait.delay = min(2*wait.delay, 30*time.Second)
 		wait.next = time.Now().Add(wait.delay)
 		if mirror.url != "" {
-			return s.useMirror(ctx, task, mirror)
+			return s.useMirror(ctx, task, mirror, true)
 		}
 		return nil
 	}

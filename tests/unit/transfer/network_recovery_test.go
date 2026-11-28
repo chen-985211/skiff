@@ -118,8 +118,30 @@ func TestRecoveryKeepsTemporarilyUnavailableMirrors(t *testing.T) {
 		if err := s.Refresh(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		if len(e.enqueued) != 2 || e.enqueued[1].URL != first || repo.state.Tasks[0].Mirrors != last {
+		if len(e.enqueued) != 2 || e.enqueued[1].URL != first || repo.state.Tasks[0].Mirrors != last+"\n"+primary {
 			t.Fatalf("recovered mirror was lost: %+v", repo.state.Tasks[0])
 		}
+		delete(e.available, first)
+		delete(e.available, primary)
+		e.available[last] = "expected"
+		switchSource := func(want string) {
+			t.Helper()
+			e.observed = []application.Observation{{ID: "download", Status: "error", NetworkInterrupted: true}}
+			if err := s.Refresh(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			e.observed = nil
+			time.Sleep(time.Second)
+			if err := s.Refresh(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if got := e.enqueued[len(e.enqueued)-1].URL; got != want {
+				t.Fatalf("switched to %s, want %s", got, want)
+			}
+		}
+		switchSource(last)
+		delete(e.available, last)
+		e.available[first] = "expected"
+		switchSource(first)
 	})
 }

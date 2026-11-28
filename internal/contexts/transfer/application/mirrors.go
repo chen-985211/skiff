@@ -52,7 +52,9 @@ type mirrorCandidate struct {
 func mirrorRequest(r domain.Record, next string) TransferSpec {
 	spec := transferSpec(r, false)
 	spec.URL = next
-	if !sameOrigin(r.URL, next) {
+	if sameOrigin(r.URL, next) {
+		spec.Headers = r.Headers
+	} else {
 		spec.Headers = ""
 	}
 	return spec
@@ -85,11 +87,11 @@ func (s *Service) tryMirror(ctx context.Context, r domain.Record) error {
 	if i < 0 {
 		return nil
 	}
-	return s.useMirror(ctx, &s.tasks[i], mirrorCandidate{next, rest, info})
+	return s.useMirror(ctx, &s.tasks[i], mirrorCandidate{next, rest, info}, false)
 }
 
 // Caller holds the queue lock and has checked the task is still eligible.
-func (s *Service) useMirror(ctx context.Context, task *domain.Task, mirror mirrorCandidate) error {
+func (s *Service) useMirror(ctx context.Context, task *domain.Task, mirror mirrorCandidate, interrupted bool) error {
 	r := task.Record()
 	info := mirror.info
 	previous := *task
@@ -115,6 +117,13 @@ func (s *Service) useMirror(ctx context.Context, task *domain.Task, mirror mirro
 		task.RestartAs(strings.TrimSuffix(name, ext) + ".mirror-" + s.nextID() + ext)
 	} else if r.OutputName == "" {
 		task.SetOutputName(filepath.Base(r.Name))
+	}
+	if interrupted {
+		current := r.MirrorSource
+		if current == "" {
+			current = r.URL
+		}
+		mirror.remaining = strings.TrimPrefix(mirror.remaining+"\n"+current, "\n")
 	}
 	task.UseMirror(mirror.url, mirror.remaining, info.SourceVersion)
 	if err := s.persist(ctx); err != nil {
