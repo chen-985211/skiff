@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"skiff/internal/contexts/transfer/application"
 	"skiff/internal/contexts/transfer/domain"
 	"skiff/internal/contexts/transfer/infrastructure/persistence"
@@ -22,11 +23,20 @@ import (
 
 type rejectCompletedQueue struct {
 	persistence.Repository
-	allow *atomic.Bool
+	allow       *atomic.Bool
+	afterRename bool
 }
 
 func (r rejectCompletedQueue) Save(ctx context.Context, s application.State) error {
 	if !r.allow.Load() && len(s.Tasks) > 0 && s.Tasks[0].Status == domain.Complete {
+		if r.afterRename {
+			dir := filepath.Dir(r.Path)
+			if err := os.Chmod(dir, 0300); err != nil {
+				return err
+			}
+			defer os.Chmod(dir, 0700)
+			return r.Repository.Save(ctx, s)
+		}
 		return os.ErrPermission
 	}
 	return r.Repository.Save(ctx, s)
@@ -34,9 +44,12 @@ func (r rejectCompletedQueue) Save(ctx context.Context, s application.State) err
 
 func TestReopenVerifiesMediaReceiptBeforeDiscardingPieces(t *testing.T) {
 	t.Parallel()
-	for _, mode := range []string{"original", "missing", "replacement", "legacy", "unmounted", "live-replacement", "live-missing"} {
+	for _, mode := range []string{"original", "missing", "replacement", "legacy", "unmounted", "live-replacement", "live-missing", "ambiguous-save"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
+			if mode == "ambiguous-save" && (runtime.GOOS == "windows" || os.Geteuid() == 0) {
+				t.Skip("POSIX permission fixture")
+			}
 			var requests atomic.Int32
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				requests.Add(1)
@@ -50,12 +63,12 @@ func TestReopenVerifiesMediaReceiptBeforeDiscardingPieces(t *testing.T) {
 			}
 			const id = "00000000000000ab"
 			record := domain.Record{ID: id, URL: srv.URL + "/captions.m3u8", Directory: dir, Name: "Talk.en.vtt", OutputName: "Talk.en.vtt", Status: domain.Waiting, PageMedia: true, Media: &domain.MediaPlan{WebVTT: true, Tracks: [][]string{{srv.URL + "/track.vtt"}}}}
-			repo := persistence.Repository{Path: filepath.Join(state, "receipt-queue.json")}
+			repo := persistence.Repository{Path: filepath.Join(state, "receipt-state", "receipt-queue.json")}
 			if err := repo.Save(t.Context(), application.State{Version: 1, Tasks: []domain.Record{record}}); err != nil {
 				t.Fatal(err)
 			}
 			var allowSave atomic.Bool
-			first := application.New(client, rejectCompletedQueue{repo, &allowSave}, dir, nil)
+			first := application.New(client, rejectCompletedQueue{repo, &allowSave, mode == "ambiguous-save"}, dir, nil)
 			if err := first.Open(t.Context()); err != nil {
 				t.Fatal(err)
 			}
@@ -72,6 +85,12 @@ func TestReopenVerifiesMediaReceiptBeforeDiscardingPieces(t *testing.T) {
 				}
 				time.Sleep(25 * time.Millisecond)
 			}
+			if mode == "ambiguous-save" {
+				state, err := repo.Load(t.Context())
+				if err != nil || len(state.Tasks) != 1 || state.Tasks[0].Status != domain.Complete {
+					t.Fatalf("expected renamed but unconfirmed queue: %+v, %v", state, err)
+				}
+			}
 			cache := filepath.Join(state, "media", id)
 			if _, err := os.Stat(filepath.Join(cache, "pieces", "0-0")); err != nil {
 				t.Errorf("released the only cached copy before durable completion: %v", err)
@@ -87,7 +106,7 @@ func TestReopenVerifiesMediaReceiptBeforeDiscardingPieces(t *testing.T) {
 				if err := os.Rename(dir, dir+"-away"); err != nil {
 					t.Fatal(err)
 				}
-			case "missing", "live-missing":
+			case "missing", "live-missing", "ambiguous-save":
 				if err := os.Remove(path); err != nil {
 					t.Fatal(err)
 				}

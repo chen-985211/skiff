@@ -220,10 +220,23 @@ func (s *Service) Open(ctx context.Context) error {
 		s.forgetNetworkWait(id)
 	}
 	for _, record := range state.Tasks {
-		s.tasks = append(s.tasks, domain.Restore(record))
+		task := domain.Restore(record)
 		if record.Status == domain.Complete && record.HasMediaCache() && !record.RemovalPending {
-			s.completedMedia[record.ID] = nil
+			var pending bool
+			var err error
+			if verifier, ok := s.engine.(interface{ NeedsMediaConfirmation(string) (bool, error) }); ok {
+				pending, err = verifier.NeedsMediaConfirmation(record.ID)
+			}
+			switch {
+			case err != nil:
+				task.MarkFailure(ErrDirectoryUnavailable, err.Error())
+			case pending:
+				task.Mark(domain.Paused, "")
+			default:
+				s.completedMedia[record.ID] = nil
+			}
 		}
+		s.tasks = append(s.tasks, task)
 	}
 	observations, err := s.engine.Observe(ctx)
 	if err != nil {

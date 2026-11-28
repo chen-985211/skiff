@@ -2,6 +2,7 @@ package aria2
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -16,6 +17,7 @@ import (
 	"sync/atomic"
 
 	"skiff/internal/contexts/transfer/application"
+	"skiff/internal/contexts/transfer/infrastructure/persistence"
 )
 
 type mediaJob struct {
@@ -223,11 +225,53 @@ func (c *Client) mediaCache(id string) string {
 	return filepath.Join(c.mediaDir, id)
 }
 
+// A queue rename can become visible even when syncing its directory fails.
+// The cache carries a separate acknowledgement only after Save returns success.
+func (c *Client) NeedsMediaConfirmation(id string) (bool, error) {
+	dir := c.mediaCache(id)
+	if dir == "" {
+		return false, nil
+	}
+	for _, key := range []string{"ready", "pieces"} {
+		if _, err := os.Stat(filepath.Join(dir, key)); errors.Is(err, os.ErrNotExist) {
+			continue
+		} else if err != nil {
+			return false, err
+		}
+		ack, err := os.ReadFile(filepath.Join(dir, "acknowledged"))
+		if errors.Is(err, os.ErrNotExist) {
+			return true, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		receipt, err := os.ReadFile(filepath.Join(dir, "output"))
+		if errors.Is(err, os.ErrNotExist) {
+			return true, nil
+		}
+		return !bytes.Equal(receipt, ack), err
+	}
+	return false, nil
+}
+
 // The application calls this only after the complete queue record is durable.
 func (c *Client) AcknowledgeMedia(id string) error {
 	dir := c.mediaCache(id)
 	if dir == "" {
 		return nil
+	}
+	pending, err := c.NeedsMediaConfirmation(id)
+	if err != nil {
+		return err
+	}
+	if pending {
+		receipt, err := os.ReadFile(filepath.Join(dir, "output"))
+		if err != nil {
+			return err
+		}
+		if err := persistence.WriteAtomic(filepath.Join(dir, "acknowledged"), receipt); err != nil {
+			return err
+		}
 	}
 	c.media.mu.Lock()
 	delete(c.media.pieces, dir)
