@@ -174,9 +174,9 @@ func (p *mediaPieces) verifyResume(ctx context.Context, client *http.Client, pla
 			check := cachedPieceCheck{address: address, path: p.path(i, k)}
 			b, err := os.ReadFile(check.path + ".version")
 			if errors.Is(err, os.ErrNotExist) {
-				if len(plan.Manifests) == 0 {
-					checks = append(checks, check)
-				}
+				// A playlist can keep its URLs when their payloads are replaced.
+				// Without a validator, compare the bytes even if the manifest matched.
+				checks = append(checks, check)
 				continue
 			}
 			if err != nil {

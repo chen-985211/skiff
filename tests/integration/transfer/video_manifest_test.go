@@ -102,7 +102,10 @@ func TestVideoMissingSegmentShowsFileError(t *testing.T) {
 	})
 	var firstGets atomic.Int32
 	mux.HandleFunc("/start.ts", func(w http.ResponseWriter, r *http.Request) {
-		firstGets.Add(1)
+		w.Header().Set("ETag", `"first"`)
+		if r.Method == http.MethodGet {
+			firstGets.Add(1)
+		}
 		fmt.Fprint(w, "first segment")
 	})
 	srv := httptest.NewServer(mux)
