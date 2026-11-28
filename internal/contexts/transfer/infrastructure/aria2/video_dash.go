@@ -31,7 +31,7 @@ type dashTemplate struct {
 	Timeline []dashPoint `xml:"SegmentTimeline>S"`
 }
 type dashList struct {
-	Init struct {
+	Init *struct {
 		URL   string `xml:"sourceURL,attr"`
 		Range string `xml:"range,attr"`
 	} `xml:"Initialization"`
@@ -102,39 +102,58 @@ func dashEndTick(duration time.Duration, scale, offset int64) (int64, bool) {
 	return int64(ticks) + offset, true
 }
 
-func dashParts(base *url.URL, period dashPeriod, set dashSet, rep dashRep, duration time.Duration) []string {
-	if base == nil {
+func dashListParts(base *url.URL, list *dashList) []string {
+	if len(list.Segments) == 0 || len(list.Segments) > maxMediaPieces {
 		return nil
 	}
-	list := rep.List
-	if list == nil {
-		list = set.List
-	}
-	if list != nil {
-		var parts []string
-		if list.Init.Range != "" || len(list.Segments) > maxMediaPieces {
+	var parts []string
+	if init := list.Init; init != nil {
+		if init.Range != "" {
 			return nil
 		}
-		if list.Init.URL != "" {
-			parts = append(parts, mediaURL(base, list.Init.URL))
-		}
-		for _, s := range list.Segments {
-			if s.Range != "" {
-				return nil
-			}
-			u := mediaURL(base, s.URL)
+		if init.URL != "" {
+			u := mediaURL(base, init.URL)
 			if u == "" {
 				return nil
 			}
 			parts = append(parts, u)
 		}
-		return parts
 	}
+	for _, s := range list.Segments {
+		u := mediaURL(base, s.URL)
+		if s.Range != "" || u == "" {
+			return nil
+		}
+		parts = append(parts, u)
+	}
+	return parts
+}
+
+func dashParts(base *url.URL, period dashPeriod, set dashSet, rep dashRep, duration time.Duration) []string {
+	if base == nil {
+		return nil
+	}
+	var list *dashList
 	var tmpl dashTemplate
-	for _, t := range []*dashTemplate{period.Template, set.Template, rep.Template} {
+	for _, node := range []dashNode{period.dashNode, set.dashNode, rep.dashNode} {
+		if l := node.List; l != nil {
+			tmpl = dashTemplate{}
+			if list == nil {
+				list = &dashList{}
+			}
+			if l.Init != nil {
+				list.Init = l.Init
+			}
+			if len(l.Segments) > 0 {
+				list.Segments = l.Segments
+			}
+			continue
+		}
+		t := node.Template
 		if t == nil {
 			continue
 		}
+		list = nil
 		if t.Media != "" {
 			tmpl.Media = t.Media
 		}
@@ -156,6 +175,9 @@ func dashParts(base *url.URL, period dashPeriod, set dashSet, rep dashRep, durat
 		if t.Timeline != nil {
 			tmpl.Timeline = t.Timeline
 		}
+	}
+	if list != nil {
+		return dashListParts(base, list)
 	}
 	if tmpl.Media == "" {
 		if rep.Base != "" && application.MediaExtension(base.String()) != "mpd" {

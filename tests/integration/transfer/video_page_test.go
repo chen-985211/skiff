@@ -200,3 +200,34 @@ func TestDASHInheritsPeriodTemplate(t *testing.T) {
 		})
 	}
 }
+
+func TestDASHInheritsPeriodSegmentList(t *testing.T) {
+	for _, tc := range []struct {
+		name, set, rep string
+		want           []string
+	}{
+		{"period list", "", "", []string{"init.mp4", "one.m4s", "two.m4s"}},
+		{"adaptation initialization", "<SegmentList><Initialization sourceURL='set.mp4'/></SegmentList>", "", []string{"set.mp4", "one.m4s", "two.m4s"}},
+		{"representation segments", "", "<SegmentList><SegmentURL media='replacement.m4s'/></SegmentList>", []string{"init.mp4", "replacement.m4s"}},
+		{"self-initializing segments", "", "<SegmentList><Initialization/><SegmentURL media='standalone.mp4'/></SegmentList>", []string{"standalone.mp4"}},
+		{"representation template", "", "<SegmentTemplate duration='2' initialization='rep.mp4' media='v-$Number$.m4s'/>", []string{"rep.mp4", "v-1.m4s"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				fmt.Fprintf(w, "<MPD><Period duration='PT2S'><BaseURL>movie/</BaseURL><SegmentList><Initialization sourceURL='init.mp4'/><SegmentURL media='one.m4s'/><SegmentURL media='two.m4s'/></SegmentList><AdaptationSet contentType='video'>%s<Representation id='v'><BaseURL>hd/</BaseURL>%s</Representation></AdaptationSet></Period></MPD>", tc.set, tc.rep)
+			}))
+			defer server.Close()
+			vs, err := aria2.ReadVideos(t.Context(), server.URL+"/clip.mpd", application.NetworkSettings{})
+			if err != nil || len(vs) != 1 || len(vs[0].Formats) != 1 {
+				t.Fatal("missing rendition", vs, err)
+			}
+			var want []string
+			for _, name := range tc.want {
+				want = append(want, server.URL+"/movie/hd/"+name)
+			}
+			if got := vs[0].Formats[0].Plan.Tracks[0]; !slices.Equal(got, want) {
+				t.Fatalf("resolved segments %v, want %v", got, want)
+			}
+		})
+	}
+}
