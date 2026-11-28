@@ -57,3 +57,29 @@ func TestHLSPackedAudioPlaylists(t *testing.T) {
 		})
 	}
 }
+
+func TestDirectHLSDetectsAudioInTransportStreamAtMerge(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	mediaTool(t, "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=400", "-t", "0.5", "-c:a", "aac", "-f", "mpegts", filepath.Join(dir, "audio.ts"))
+	if err := os.WriteFile(filepath.Join(dir, "session.m3u8"), []byte("#EXTM3U\n#EXTINF:0.5,\naudio.ts\n#EXT-X-ENDLIST\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.FileServer(http.Dir(dir)))
+	defer srv.Close()
+	s := downloadService(t)
+	videos, err := s.FindVideos(t.Context(), srv.URL+"/session.m3u8", application.NetworkSettings{})
+	if err != nil || len(videos) != 1 || len(videos[0].Formats) != 1 {
+		t.Fatal(videos, err)
+	}
+	if _, err = s.AddVideos(t.Context(), []application.VideoSelection{{Title: "Session", Format: videos[0].Formats[0]}}, s.Snapshot().Directory, 0, application.NetworkSettings{}); err != nil {
+		t.Fatal(err)
+	}
+	done := awaitTask(t, s, s.Snapshot().Tasks[0].ID, func(v application.TaskDTO) bool { return v.Status == "complete" || v.Status == "error" })
+	if done.Status != "complete" {
+		t.Fatalf("audio-only TS merge: %s", done.Failure)
+	}
+	if codec := mediaTool(t, "ffprobe", "-v", "error", "-show_entries", "stream=codec_name", "-of", "csv=p=0", done.Path); strings.TrimSpace(codec) != "aac" {
+		t.Fatal(codec)
+	}
+}

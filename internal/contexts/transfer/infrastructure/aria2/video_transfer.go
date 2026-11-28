@@ -313,7 +313,8 @@ func mergeMedia(ctx context.Context, j *mediaJob) (string, error) {
 	} else if j.spec.Media.AudioOnly {
 		args = append(args, "-map", "0:a:0")
 	} else {
-		args = append(args, "-map", "0:v:0", "-map", "0:a?")
+		// A single HLS transport stream may carry only audio even when the playlist omits CODECS.
+		args = append(args, "-map", "0:v:0?", "-map", "0:a?")
 	}
 	if err := os.MkdirAll(j.spec.Directory, 0755); err != nil {
 		return "", downloadDirectoryError(err)
