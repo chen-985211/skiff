@@ -189,6 +189,7 @@ func TestDirectVideoImportsLegacyPartialWithoutChangingUsersFile(t *testing.T) {
 		trustedDigest, replaced bool
 	}{
 		{"verified resume", true, false},
+		{"digest only", true, false},
 		{"unverified replacement", false, true},
 		{"verified replacement", true, true},
 	} {
@@ -197,9 +198,15 @@ func TestDirectVideoImportsLegacyPartialWithoutChangingUsersFile(t *testing.T) {
 			_, client, state := downloadServiceWithClient(t)
 			dir := t.TempDir()
 			data := bytes.Repeat([]byte("video frame"), 400000)
+			etag := "\"video\""
+			if tc.name == "digest only" {
+				etag = ""
+			}
 			var resumed, after atomic.Bool
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				w.Header().Set("ETag", "\"video\"")
+				if etag != "" {
+					w.Header().Set("ETag", etag)
+				}
 				if after.Load() && r.Method == "GET" && strings.HasPrefix(r.Header.Get("Range"), "bytes=") && !strings.HasPrefix(r.Header.Get("Range"), "bytes=0-") {
 					resumed.Store(true)
 				}
@@ -260,7 +267,7 @@ func TestDirectVideoImportsLegacyPartialWithoutChangingUsersFile(t *testing.T) {
 				}
 			}
 			repo := persistence.Repository{Path: filepath.Join(state, "previous-video.json")}
-			record := domain.Record{ID: id, URL: spec.URL, Directory: dir, Name: "Clip.mp4", OutputName: "Clip.mp4", Path: original, PageMedia: true, Status: domain.Paused, Completed: 512 << 10, Total: int64(len(data)), SourceConfirmed: true, Version: domain.SourceVersion{ETag: "\"video\"", Resource: spec.URL}, ConnectionLimit: 1}
+			record := domain.Record{ID: id, URL: spec.URL, Directory: dir, Name: "Clip.mp4", OutputName: "Clip.mp4", Path: original, PageMedia: true, Status: domain.Paused, Completed: 512 << 10, Total: int64(len(data)), SourceConfirmed: true, Version: domain.SourceVersion{ETag: etag, Resource: spec.URL}, ConnectionLimit: 1}
 			if tc.trustedDigest {
 				record.Digest = fmt.Sprintf("%x", sha256.Sum256(data))
 			}

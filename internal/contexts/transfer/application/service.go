@@ -186,7 +186,7 @@ func transferSpec(r domain.Record, paused bool) TransferSpec {
 	legacyPath := ""
 	if r.DirectVideo() {
 		attempt = r.OutputName
-		if !r.PrivateVideo && r.SourceConfirmed && r.Version.Verified() && r.Path != "" && filepath.Clean(filepath.Dir(r.Path)) == filepath.Clean(r.Directory) {
+		if !r.PrivateVideo && r.SourceConfirmed && r.Digest != "" && r.Path != "" && filepath.Clean(filepath.Dir(r.Path)) == filepath.Clean(r.Directory) {
 			legacyPath = r.Path
 			digest = r.Digest
 		}
