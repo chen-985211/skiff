@@ -68,7 +68,9 @@ func (s *Service) reachableMirror(ctx context.Context, r domain.Record) mirrorCa
 	}
 	for i, info := range s.inspectBatch(ctx, specs, false) {
 		if info.Resource != "" {
-			return mirrorCandidate{urls[i], strings.Join(urls[i+1:], "\n"), info}
+			next := urls[i]
+			remaining := slices.Delete(urls, i, i+1)
+			return mirrorCandidate{next, strings.Join(remaining, "\n"), info}
 		}
 	}
 	return mirrorCandidate{}

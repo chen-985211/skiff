@@ -72,3 +72,54 @@ func TestReopenNetworkWaitAsManuallyResumable(t *testing.T) {
 		t.Fatalf("reopened task: %+v", task)
 	}
 }
+
+type recoveringMirrors struct {
+	fakeEngine
+	available map[string]string
+}
+
+func (e *recoveringMirrors) ProbeResume(context.Context, application.TransferSpec, int64, int64) (bool, error) {
+	return false, nil
+}
+
+func (e *recoveringMirrors) InspectRequest(_ context.Context, spec application.TransferSpec, _ bool) (application.SourceInfo, error) {
+	if digest := e.available[spec.URL]; digest != "" {
+		return application.SourceInfo{SourceVersion: domain.SourceVersion{Resource: spec.URL}, Digest: digest}, nil
+	}
+	return application.SourceInfo{}, nil
+}
+
+func TestRecoveryKeepsTemporarilyUnavailableMirrors(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const primary, first, wrong, last = "https://example.com/file", "https://a.test/file", "https://b.test/file", "https://c.test/file"
+		e := &recoveringMirrors{available: map[string]string{primary: "expected", wrong: "wrong"}}
+		repo := &fakeRepo{}
+		s := application.New(e, repo, t.TempDir(), func() string { return "download" })
+		if err := s.Open(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.AddWithOptions(t.Context(), primary, s.Snapshot().Directory, application.AddOptions{Mirrors: first + "\n" + wrong + "\n" + last}); err != nil {
+			t.Fatal(err)
+		}
+		e.observed = []application.Observation{{ID: "download", Status: "error", NetworkInterrupted: true}}
+		if err := s.Refresh(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		e.observed = nil
+		time.Sleep(time.Second)
+		if err := s.Refresh(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if got := repo.state.Tasks[0].Mirrors; got != first+"\n"+last {
+			t.Errorf("remaining alternatives after checksum rejection: %q", got)
+		}
+		e.available[first] = "expected"
+		time.Sleep(2 * time.Second)
+		if err := s.Refresh(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if len(e.enqueued) != 2 || e.enqueued[1].URL != first || repo.state.Tasks[0].Mirrors != last {
+			t.Fatalf("recovered mirror was lost: %+v", repo.state.Tasks[0])
+		}
+	})
+}
