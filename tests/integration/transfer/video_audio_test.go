@@ -84,6 +84,68 @@ func TestDirectHLSDetectsAudioInTransportStreamAtMerge(t *testing.T) {
 	}
 }
 
+func TestHLSKeepsDefaultInBandAudio(t *testing.T) {
+	dir := t.TempDir()
+	mediaTool(t, "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=128x96:rate=4", "-f", "lavfi", "-i", "sine=frequency=440",
+		"-t", "1", "-c:v", "libx264", "-c:a", "aac", "-f", "mpegts", filepath.Join(dir, "scene.ts"))
+	mediaTool(t, "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=880", "-t", "1", "-c:a", "ac3", filepath.Join(dir, "dub.ac3"))
+	for _, tc := range []struct {
+		name            string
+		externalFirst   bool
+		externalDefault bool
+	}{
+		{name: "in-band first"},
+		{name: "in-band last", externalFirst: true},
+		{name: "external default", externalDefault: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			original := "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"Original\",DEFAULT=YES"
+			dub := "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"Dub\",URI=\"dub.m3u8\",DEFAULT=NO"
+			if tc.externalDefault {
+				original = strings.Replace(original, "DEFAULT=YES", "DEFAULT=NO", 1)
+				dub = strings.Replace(dub, "DEFAULT=NO", "DEFAULT=YES", 1)
+			}
+			if tc.externalFirst {
+				original, dub = dub, original
+			}
+			mux := http.NewServeMux()
+			mux.HandleFunc("/master.m3u8", func(w http.ResponseWriter, _ *http.Request) {
+				fmt.Fprintf(w, "#EXTM3U\n%s\n%s\n#EXT-X-STREAM-INF:BANDWIDTH=300000,RESOLUTION=128x96,AUDIO=\"a\"\nvideo.m3u8\n", original, dub)
+			})
+			mux.HandleFunc("/video.m3u8", func(w http.ResponseWriter, _ *http.Request) {
+				fmt.Fprint(w, "#EXTM3U\n#EXTINF:1,\nscene.ts\n#EXT-X-ENDLIST\n")
+			})
+			mux.HandleFunc("/dub.m3u8", func(w http.ResponseWriter, _ *http.Request) {
+				fmt.Fprint(w, "#EXTM3U\n#EXTINF:1,\ndub.ac3\n#EXT-X-ENDLIST\n")
+			})
+			mux.Handle("/", http.FileServer(http.Dir(dir)))
+			server := httptest.NewServer(mux)
+			defer server.Close()
+			s := downloadService(t)
+			items, err := s.FindVideos(t.Context(), server.URL+"/master.m3u8", application.NetworkSettings{})
+			if err != nil || len(items) != 1 || len(items[0].Formats) == 0 {
+				t.Fatal(items, err)
+			}
+			sel := application.VideoSelection{Title: "Scene", Format: items[0].Formats[0]}
+			if _, err := s.AddVideos(t.Context(), []application.VideoSelection{sel}, s.Snapshot().Directory, 0, application.NetworkSettings{}); err != nil {
+				t.Fatal(err)
+			}
+			end := awaitTask(t, s, s.Snapshot().Tasks[0].ID, func(v application.TaskDTO) bool { return v.Status == "complete" || v.Status == "error" })
+			want := "aac"
+			if tc.externalDefault {
+				want = "ac3"
+			}
+			if end.Status != "complete" {
+				t.Fatal(end.Failure)
+			}
+			if got := strings.TrimSpace(mediaTool(t, "ffprobe", "-v", "error", "-select_streams", "a", "-show_entries", "stream=codec_name", "-of", "default=noprint_wrappers=1:nokey=1", end.Path)); got != want {
+				t.Fatalf("published audio %q, want default %q", got, want)
+			}
+		})
+	}
+}
+
 func TestExplicitVideoRenditionRequiresVideoStream(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()

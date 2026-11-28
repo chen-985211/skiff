@@ -84,13 +84,14 @@ func (m mediaPage) hls(ctx context.Context, address string, height int) ([]appli
 		case strings.HasPrefix(line, "#EXT-X-MEDIA:"):
 			a := hlsAttrs(line)
 			u := mediaURL(base, a["URI"])
-			if u == "" {
-				continue
+			group := a["GROUP-ID"]
+			if a["TYPE"] == "AUDIO" && group != "" && (u != "" || a["URI"] == "") {
+				// A selected entry without a URI uses the variant's own audio.
+				if _, selected := audios[group]; !selected || a["DEFAULT"] == "YES" {
+					audios[group] = u
+				}
 			}
-			if a["TYPE"] == "AUDIO" && (audios[a["GROUP-ID"]] == "" || a["DEFAULT"] == "YES") {
-				audios[a["GROUP-ID"]] = u
-			}
-			if a["TYPE"] == "SUBTITLES" && len(subs) < 64 {
+			if a["TYPE"] == "SUBTITLES" && u != "" && len(subs) < 64 {
 				if sub, ok := hlsSubtitle(u, a); ok {
 					subs = append(subs, sub)
 				}
