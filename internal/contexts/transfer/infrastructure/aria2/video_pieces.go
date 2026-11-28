@@ -205,13 +205,15 @@ func (p *mediaPieces) verifyWhileConnected(w http.ResponseWriter, ctx context.Co
 	}
 }
 
+const mediaAcceptEncoding = "gzip"
+
 func openMediaSource(ctx context.Context, client *http.Client, address string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
 		return nil, application.ErrVideoSource
 	}
 	// Request gzip explicitly so the transport exposes wire errors before decoding.
-	req.Header.Set("Accept-Encoding", "gzip")
+	req.Header.Set("Accept-Encoding", mediaAcceptEncoding)
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err

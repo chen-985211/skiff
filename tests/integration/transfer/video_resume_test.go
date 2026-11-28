@@ -3,6 +3,8 @@
 package transfer_test
 
 import (
+	"bytes"
+	"compress/gzip"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -44,13 +46,27 @@ func TestReopeningMediaCacheReclaimsOnlyAbandonedPieces(t *testing.T) {
 func TestSegmentedVideoResumesAtInterruptedSegment(t *testing.T) {
 	dir := t.TempDir()
 	mediaTool(t, "ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=128x96:rate=8", "-t", "3", "-c:v", "libx264", "-g", "8", "-sc_threshold", "0", "-f", "hls", "-hls_time", "1", filepath.Join(dir, "film.m3u8"))
-	for _, mode := range []string{"pause", "offline", "head-missing-tag"} {
+	for _, mode := range []string{"pause", "offline", "head-missing-tag", "gzip-vary"} {
 		t.Run(mode, func(t *testing.T) {
 			var firstGets atomic.Int32
 			var online atomic.Bool
 			var once sync.Once
 			second := make(chan struct{})
 			files := http.FileServer(http.Dir(dir))
+			var compressed bytes.Buffer
+			if mode == "gzip-vary" {
+				source, err := os.ReadFile(filepath.Join(dir, "film0.ts"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				writer := gzip.NewWriter(&compressed)
+				if _, err := writer.Write(source); err != nil {
+					t.Fatal(err)
+				}
+				if err := writer.Close(); err != nil {
+					t.Fatal(err)
+				}
+			}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if strings.HasSuffix(r.URL.Path, ".ts") && (mode != "head-missing-tag" || r.Method != http.MethodHead) {
 					w.Header().Set("ETag", `"unchanged"`)
@@ -59,6 +75,19 @@ func TestSegmentedVideoResumesAtInterruptedSegment(t *testing.T) {
 				case "/film0.ts":
 					if r.Method == http.MethodGet && r.Header.Get("Range") == "" {
 						firstGets.Add(1)
+					}
+					if mode == "gzip-vary" {
+						w.Header().Set("Vary", "Accept-Encoding")
+						if r.Method == http.MethodHead {
+							w.WriteHeader(http.StatusMethodNotAllowed)
+							return
+						}
+						if r.Header.Get("Accept-Encoding") == "gzip" {
+							w.Header().Set("ETag", "\"compressed\"")
+							w.Header().Set("Content-Encoding", "gzip")
+							http.ServeContent(w, r, "film0.ts", time.Time{}, bytes.NewReader(compressed.Bytes()))
+							return
+						}
 					}
 				case "/film1.ts":
 					once.Do(func() { close(second) })

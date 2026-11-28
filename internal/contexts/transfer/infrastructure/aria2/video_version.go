@@ -159,6 +159,7 @@ func (p cachedPieceCheck) verify(ctx context.Context, client *http.Client, trans
 		}
 		key, value, _ := strings.Cut(conditionalHeader(v), ": ")
 		req.Header.Set(key, value)
+		req.Header.Set("Accept-Encoding", mediaAcceptEncoding)
 		if method == http.MethodGet {
 			req.Header.Set("Range", "bytes=0-0")
 		}
