@@ -66,6 +66,7 @@ type Observation struct {
 	DirectHTTP, LocalRoute        bool
 	HTTPRejected                  bool
 	NetworkInterrupted            bool
+	AwaitingVideoName             bool
 	NextInQueue                   bool
 	Connections                   int
 	ID, Status, Name, Path, Error string
@@ -498,7 +499,7 @@ func apply(task *domain.Task, o Observation) {
 	if task.Record().TorrentHash != "" {
 		o.Name, o.Path = "", ""
 	}
-	task.Observe(domain.Observation{MergeProgress: o.MergeProgress, Merging: o.Merging, Seeding: o.Seeding, NextInQueue: o.NextInQueue, Connections: o.Connections, Status: domain.Status(o.Status), Name: o.Name, Path: o.Path, Error: o.Error, Failure: o.Failure, Total: o.Total, Completed: o.Completed, Speed: o.Speed})
+	task.Observe(domain.Observation{MergeProgress: o.MergeProgress, Merging: o.Merging, Seeding: o.Seeding, AwaitingVideoName: o.AwaitingVideoName, NextInQueue: o.NextInQueue, Connections: o.Connections, Status: domain.Status(o.Status), Name: o.Name, Path: o.Path, Error: o.Error, Failure: o.Failure, Total: o.Total, Completed: o.Completed, Speed: o.Speed})
 }
 func (s *Service) Refresh(ctx context.Context) error {
 	if err := s.RefreshTransfers(ctx); err != nil {

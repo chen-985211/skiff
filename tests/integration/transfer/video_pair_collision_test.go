@@ -62,6 +62,9 @@ func TestLateVideoCollisionKeepsEarlySubtitlesWithTheirMovie(t *testing.T) {
 			early := awaitTask(t, s, s.Snapshot().Tasks[1].ID, func(row application.TaskDTO) bool {
 				return row.Status == "complete" || row.Status == "waiting" && row.Completed >= int64(len(captions))
 			})
+			if early.CanPrioritize {
+				t.Error("ready subtitle offered an engine queue operation")
+			}
 			if early.Status == "complete" {
 				t.Fatal("published the sidecar before the owner had a final filename")
 			}

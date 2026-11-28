@@ -375,6 +375,7 @@ func (g *mediaJobs) observe(all []application.Observation) []application.Observa
 				o.Status = "paused"
 			} else if j.awaitingName {
 				o.Status = "waiting"
+				o.AwaitingVideoName = true
 			} else {
 				o.Status = "active"
 				o.Merging = true
