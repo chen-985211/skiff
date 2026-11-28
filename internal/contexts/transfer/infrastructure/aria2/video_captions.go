@@ -160,6 +160,9 @@ func serveWebVTT(w http.ResponseWriter, r *http.Request, s application.TransferS
 		data, err := io.ReadAll(io.LimitReader(body, maxSegment+1))
 		body.Close()
 		if err != nil {
+			if !connectionInterrupted(err) {
+				return application.Wrap(application.ErrVideoSource, err)
+			}
 			return err
 		}
 		if len(data) > maxSegment {

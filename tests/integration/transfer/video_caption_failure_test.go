@@ -18,7 +18,7 @@ func TestSegmentedSubtitleFailureAndRecovery(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		code application.ErrorCode
-	}{{"malformed", application.ErrVideoSource}, {"missing", application.ErrDownloadNotFound}, {"interrupted", ""}} {
+	}{{"malformed", application.ErrVideoSource}, {"bad gzip", application.ErrVideoSource}, {"missing", application.ErrDownloadNotFound}, {"interrupted", ""}} {
 		t.Run(tc.name, func(t *testing.T) {
 			var repaired atomic.Bool
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -33,6 +33,9 @@ func TestSegmentedSubtitleFailureAndRecovery(t *testing.T) {
 				switch tc.name {
 				case "malformed":
 					fmt.Fprint(w, "this is not a caption")
+				case "bad gzip":
+					w.Header().Set("Content-Encoding", "gzip")
+					fmt.Fprint(w, "invalid gzip header and payload")
 				case "missing":
 					http.NotFound(w, r)
 				case "interrupted":
