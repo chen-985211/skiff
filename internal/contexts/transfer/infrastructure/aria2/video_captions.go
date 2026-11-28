@@ -193,7 +193,7 @@ func readCaptionPiece(path string) ([]byte, error) {
 		return nil, downloadDirectoryError(err)
 	}
 	if len(data) > maxCaptionSegment {
-		return nil, application.ErrVideoSource
+		return nil, application.ErrVideoCaptionSegmentSize
 	}
 	return data, nil
 }
@@ -210,7 +210,7 @@ func (p *mediaPieces) fetchCaption(ctx context.Context, client *http.Client, add
 		return 0, err
 	}
 	if len(data) > maxCaptionSegment {
-		return 0, application.ErrAttachmentPageSize
+		return 0, application.ErrVideoCaptionSegmentSize
 	}
 	n := int64(len(data))
 	if completed+n > maxCaptionTrack {

@@ -10,6 +10,7 @@ var transferErrorMessages = map[application.ErrorCode]string{
 	application.ErrAttachmentPageURL:          "error.attachmentPageURL",
 	application.ErrMediaCacheCleanup:          "error.mediaCacheCleanup",
 	application.ErrVideoManifestRead:          "error.videoManifestRead",
+	application.ErrVideoCaptionSegmentSize:    "error.videoCaptionSegmentSize",
 	application.ErrVideoManifestSize:          "error.videoManifestSize",
 	application.ErrAttachmentPageRead:         "error.attachmentPageRead",
 	application.ErrAttachmentPageType:         "error.attachmentPageType",

@@ -28,6 +28,7 @@ const (
 	ErrMediaCacheCleanup          ErrorCode = "MEDIA_CACHE_CLEANUP_PENDING"
 	ErrVideoManifestRead          ErrorCode = "VIDEO_MANIFEST_READ_FAILED"
 	ErrVideoManifestSize          ErrorCode = "VIDEO_MANIFEST_TOO_LARGE"
+	ErrVideoCaptionSegmentSize    ErrorCode = "VIDEO_CAPTION_SEGMENT_TOO_LARGE"
 	ErrVideoSource                ErrorCode = "VIDEO_SOURCE_UNSUPPORTED"
 	ErrVideoMerge                 ErrorCode = "VIDEO_MERGE_FAILED"
 	ErrVideoTool                  ErrorCode = "VIDEO_MERGE_TOOL_MISSING"
@@ -163,7 +164,7 @@ func IsExpected(code ErrorCode) bool {
 		ErrTorrentDestinationType, ErrTorrentDestinationConflict, ErrTorrentMoveConflict, ErrTorrentSourceEmpty, ErrTorrentSourceChanged,
 		ErrTorrentDestinationChanged, ErrTorrentFileMissing, ErrTorrentFileMismatch, ErrTorrentFileChanged, ErrTorrentHashChanged,
 		ErrTorrentName, ErrTorrentPath, ErrTorrentFileList, ErrTorrentPieces,
-		ErrEmptySubscription, ErrVideoManifestSize, ErrAttachmentPageURL, ErrAttachmentPageType, ErrAttachmentPageSize:
+		ErrEmptySubscription, ErrVideoManifestSize, ErrVideoCaptionSegmentSize, ErrAttachmentPageURL, ErrAttachmentPageType, ErrAttachmentPageSize:
 		return true
 	default:
 		return false

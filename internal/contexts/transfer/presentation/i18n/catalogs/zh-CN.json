@@ -20,6 +20,7 @@
   "video.retryMerge": "重试合并",
   "error.mediaCacheCleanup": "文件已保存，临时分段将在稍后清理。",
   "error.videoManifestRead": "无法读取视频清单，请稍后重试。",
+  "error.videoCaptionSegmentSize": "字幕分段超过 2 MiB。",
   "error.videoManifestSize": "视频清单超过 2 MiB。",
   "error.videoSource": "此视频来源暂不支持。请选择公开的点播视频。",
   "error.videoMerge": "视频合并失败，下载内容已保留，可重试合并。",

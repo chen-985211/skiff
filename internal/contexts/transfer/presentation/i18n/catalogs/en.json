@@ -20,6 +20,7 @@
   "video.retryMerge": "Retry merge",
   "error.mediaCacheCleanup": "File saved. Skiff will retry cleaning up its temporary segments.",
   "error.videoManifestRead": "Could not read the video manifest. Try again later.",
+  "error.videoCaptionSegmentSize": "A subtitle segment exceeds 2 MiB.",
   "error.videoManifestSize": "The video manifest exceeds 2 MiB.",
   "error.videoSource": "Unsupported video source. Choose a public on-demand video.",
   "error.videoMerge": "Merge failed. The downloaded tracks are saved for another attempt.",

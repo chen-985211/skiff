@@ -20,6 +20,7 @@
   "video.retryMerge": "重試合併",
   "error.mediaCacheCleanup": "檔案已儲存，暫存分段將於稍後清理。",
   "error.videoManifestRead": "無法讀取影片清單，請稍後再試。",
+  "error.videoCaptionSegmentSize": "字幕分段超過 2 MiB。",
   "error.videoManifestSize": "影片清單超過 2 MiB。",
   "error.videoSource": "暫不支援此影片來源。請選取公開隨選影片。",
   "error.videoMerge": "影片合併失敗，已保留下載內容，可重試合併。",

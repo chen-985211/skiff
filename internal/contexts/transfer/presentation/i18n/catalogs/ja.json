@@ -20,6 +20,7 @@
   "video.retryMerge": "結合を再試行",
   "error.mediaCacheCleanup": "ファイルを保存しました。一時セグメントの削除は後で再試行します。",
   "error.videoManifestRead": "動画のマニフェストを読み込めませんでした。しばらくしてからもう一度お試しください。",
+  "error.videoCaptionSegmentSize": "字幕セグメントが 2 MiB を超えています。",
   "error.videoManifestSize": "動画のマニフェストが 2 MiB を超えています。",
   "error.videoSource": "未対応の動画です。公開オンデマンド動画を選んでください。",
   "error.videoMerge": "結合に失敗しました。取得済みのデータで再試行できます。",
