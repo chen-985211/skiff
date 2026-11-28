@@ -4,6 +4,7 @@ package transfer_test
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"net/http"
@@ -183,88 +184,114 @@ func TestDirectVideoNeverAdoptsFileReplacedBeforeFirstPoll(t *testing.T) {
 }
 
 func TestDirectVideoImportsLegacyPartialWithoutChangingUsersFile(t *testing.T) {
-	t.Parallel()
-	_, client, state := downloadServiceWithClient(t)
-	dir := t.TempDir()
-	data := bytes.Repeat([]byte("video frame"), 400000)
-	var resumed, after atomic.Bool
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("ETag", "\"video\"")
-		if after.Load() && r.Method == "GET" && strings.HasPrefix(r.Header.Get("Range"), "bytes=") && !strings.HasPrefix(r.Header.Get("Range"), "bytes=0-") {
-			resumed.Store(true)
-		}
-		http.ServeContent(slowWriter{w, r.Context()}, r, "Clip.mp4", time.Time{}, bytes.NewReader(data))
-	}))
-	defer srv.Close()
-	const id = "00000000000000fa"
-	spec := application.TransferSpec{ID: id, URL: srv.URL + "/movie.mp4", Directory: dir, OutputName: "Clip.mp4", ConnectionLimit: 1}
-	if err := client.Enqueue(t.Context(), spec); err != nil {
-		t.Fatal(err)
-	}
-	rpc := testAria2RPC(t, state)
-	for deadline := time.Now().Add(10 * time.Second); ; {
-		var raw struct {
-			Completed string `json:"completedLength"`
-		}
-		rpc("tellStatus", &raw, id, []string{"completedLength"})
-		var n int64
-		fmt.Sscan(raw.Completed, &n)
-		if n >= 512<<10 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("legacy transfer did not start")
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	if err := client.Execute(t.Context(), id, application.Pause); err != nil {
-		t.Fatal(err)
-	}
-	for deadline := time.Now().Add(6 * time.Second); ; {
-		var status struct{ Status string }
-		rpc("tellStatus", &status, id, []string{"status"})
-		if status.Status == "paused" {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("old transfer did not pause")
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	original := filepath.Join(dir, "Clip.mp4")
-	if err := client.Execute(t.Context(), id, application.Remove); err != nil {
-		t.Fatal(err)
-	}
-	partial, err := os.ReadFile(original)
-	if err != nil {
-		t.Fatal(err)
-	}
-	control, err := os.ReadFile(original + ".aria2")
-	if err != nil {
-		t.Fatal(err)
-	}
-	repo := persistence.Repository{Path: filepath.Join(state, "previous-video.json")}
-	record := domain.Record{ID: id, URL: spec.URL, Directory: dir, Name: "Clip.mp4", OutputName: "Clip.mp4", Path: original, PageMedia: true, Status: domain.Paused, Completed: 512 << 10, Total: int64(len(data)), SourceConfirmed: true, Version: domain.SourceVersion{ETag: "\"video\"", Resource: spec.URL}, ConnectionLimit: 1}
-	if err := repo.Save(t.Context(), application.State{Version: 1, Tasks: []domain.Record{record}}); err != nil {
-		t.Fatal(err)
-	}
-	s := application.New(client, repo, dir, nil)
-	after.Store(true)
-	if err := s.Open(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Execute(t.Context(), id, application.Resume); err != nil {
-		t.Fatal(err)
-	}
-	end := awaitTask(t, s, id, func(r application.TaskDTO) bool { return r.Status == "complete" || r.Status == "error" })
-	got, err := os.ReadFile(end.Path)
-	if end.Status != "complete" || err != nil || !bytes.Equal(got, data) || !resumed.Load() || end.Path == original {
-		t.Fatal(end, resumed.Load(), err)
-	}
-	if now, err := os.ReadFile(original); err != nil || !bytes.Equal(now, partial) {
-		t.Fatal("legacy partial changed", err)
-	}
-	if now, err := os.ReadFile(original + ".aria2"); err != nil || !bytes.Equal(now, control) {
-		t.Fatal("legacy control file changed", err)
+	for _, tc := range []struct {
+		name                    string
+		trustedDigest, replaced bool
+	}{
+		{"verified resume", true, false},
+		{"unverified replacement", false, true},
+		{"verified replacement", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			_, client, state := downloadServiceWithClient(t)
+			dir := t.TempDir()
+			data := bytes.Repeat([]byte("video frame"), 400000)
+			var resumed, after atomic.Bool
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("ETag", "\"video\"")
+				if after.Load() && r.Method == "GET" && strings.HasPrefix(r.Header.Get("Range"), "bytes=") && !strings.HasPrefix(r.Header.Get("Range"), "bytes=0-") {
+					resumed.Store(true)
+				}
+				http.ServeContent(slowWriter{w, r.Context()}, r, "Clip.mp4", time.Time{}, bytes.NewReader(data))
+			}))
+			defer srv.Close()
+			const id = "00000000000000fa"
+			spec := application.TransferSpec{ID: id, URL: srv.URL + "/movie.mp4", Directory: dir, OutputName: "Clip.mp4", ConnectionLimit: 1}
+			if err := client.Enqueue(t.Context(), spec); err != nil {
+				t.Fatal(err)
+			}
+			rpc := testAria2RPC(t, state)
+			for deadline := time.Now().Add(10 * time.Second); ; {
+				var raw struct {
+					Completed string `json:"completedLength"`
+				}
+				rpc("tellStatus", &raw, id, []string{"completedLength"})
+				var n int64
+				fmt.Sscan(raw.Completed, &n)
+				if n >= 512<<10 {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("legacy transfer did not start")
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
+			if err := client.Execute(t.Context(), id, application.Pause); err != nil {
+				t.Fatal(err)
+			}
+			for deadline := time.Now().Add(6 * time.Second); ; {
+				var status struct{ Status string }
+				rpc("tellStatus", &status, id, []string{"status"})
+				if status.Status == "paused" {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("old transfer did not pause")
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
+			original := filepath.Join(dir, "Clip.mp4")
+			if err := client.Execute(t.Context(), id, application.Remove); err != nil {
+				t.Fatal(err)
+			}
+			partial, err := os.ReadFile(original)
+			if err != nil {
+				t.Fatal(err)
+			}
+			control, err := os.ReadFile(original + ".aria2")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.replaced {
+				partial = bytes.Repeat([]byte{'x'}, len(partial))
+				if err := os.WriteFile(original, partial, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			repo := persistence.Repository{Path: filepath.Join(state, "previous-video.json")}
+			record := domain.Record{ID: id, URL: spec.URL, Directory: dir, Name: "Clip.mp4", OutputName: "Clip.mp4", Path: original, PageMedia: true, Status: domain.Paused, Completed: 512 << 10, Total: int64(len(data)), SourceConfirmed: true, Version: domain.SourceVersion{ETag: "\"video\"", Resource: spec.URL}, ConnectionLimit: 1}
+			if tc.trustedDigest {
+				record.Digest = fmt.Sprintf("%x", sha256.Sum256(data))
+			}
+			if err := repo.Save(t.Context(), application.State{Version: 1, Tasks: []domain.Record{record}}); err != nil {
+				t.Fatal(err)
+			}
+			s := application.New(client, repo, dir, nil)
+			after.Store(true)
+			if err := s.Open(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.Execute(t.Context(), id, application.Resume); err != nil {
+				t.Fatal(err)
+			}
+			end := awaitTask(t, s, id, func(r application.TaskDTO) bool { return r.Status == "complete" || r.Status == "error" })
+			if end.Status == "error" && tc.replaced && tc.trustedDigest && end.Failure == string(application.ErrDownloadChecksum) {
+				if err := s.Execute(t.Context(), id, application.Retry); err != nil {
+					t.Fatal(err)
+				}
+				end = awaitTask(t, s, id, func(r application.TaskDTO) bool { return r.Status == "complete" || r.Status == "error" })
+			}
+			got, err := os.ReadFile(end.Path)
+			if end.Status != "complete" || err != nil || !bytes.Equal(got, data) || resumed.Load() != tc.trustedDigest || end.Path == original {
+				t.Fatal(end, resumed.Load(), err)
+			}
+			if now, err := os.ReadFile(original); err != nil || !bytes.Equal(now, partial) {
+				t.Fatal("legacy partial changed", err)
+			}
+			if now, err := os.ReadFile(original + ".aria2"); err != nil || !bytes.Equal(now, control) {
+				t.Fatal("legacy control file changed", err)
+			}
+		})
 	}
 }

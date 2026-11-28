@@ -128,7 +128,9 @@ func (c *Client) recoverDirectInput(ctx context.Context, j *mediaJob, receipt pu
 }
 
 func (j *mediaJob) needsLegacyVideoInput() (bool, error) {
-	if j.spec.LegacyVideoPath == "" {
+	// An HTTP validator identifies the remote version, not the bytes in a public
+	// checkpoint. Only import when aria2 can verify the complete private result.
+	if j.spec.LegacyVideoPath == "" || j.spec.Digest == "" {
 		return false, nil
 	}
 	if _, err := os.Stat(filepath.Join(j.videoInputCache(), "initialized")); !errors.Is(err, fs.ErrNotExist) {

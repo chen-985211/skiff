@@ -188,6 +188,7 @@ func transferSpec(r domain.Record, paused bool) TransferSpec {
 		attempt = r.OutputName
 		if !r.PrivateVideo && r.SourceConfirmed && r.Version.Verified() && r.Path != "" && filepath.Clean(filepath.Dir(r.Path)) == filepath.Clean(r.Directory) {
 			legacyPath = r.Path
+			digest = r.Digest
 		}
 	}
 	return TransferSpec{LegacyVideoPath: legacyPath, DirectVideo: r.DirectVideo(), DirectAttempt: attempt, SubtitleOwnerID: r.SubtitleOwnerID, CheckpointResource: checkpointResource, PageMedia: r.PageMedia, Media: r.Media, Seed: r.Seed, PeerLimit: r.PeerLimit, TorrentHash: r.TorrentHash, SelectedFiles: r.SelectedFiles, Network: r.Network, DownloadLimit: r.DownloadLimit, Digest: digest, Disk: r.Disk, Headers: headers, FTPUser: r.FTPUser, FTPPassword: r.FTPPassword, ID: r.ID, URL: source, Directory: r.Directory, OutputName: name, Version: r.Version, ConnectionLimit: r.ConnectionLimit, Paused: paused}
