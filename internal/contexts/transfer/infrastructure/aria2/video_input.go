@@ -46,6 +46,15 @@ func (j *mediaJob) ownedVideoInput() (string, error) {
 	}
 	defer root.Close()
 	owner, err := root.ReadFile("owner")
+	if errors.Is(err, fs.ErrNotExist) {
+		// Creation may have stopped between mkdir and the owner write. Allocate
+		// a new directory and leave this unverified directory and its contents alone.
+		if _, initErr := os.Stat(filepath.Join(j.videoInputCache(), "initialized")); errors.Is(initErr, fs.ErrNotExist) {
+			return "", nil
+		} else if initErr != nil {
+			return "", initErr
+		}
+	}
 	if err != nil {
 		return "", err
 	}

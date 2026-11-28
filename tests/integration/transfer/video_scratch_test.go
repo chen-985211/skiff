@@ -4,8 +4,15 @@ package transfer_test
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"skiff/internal/contexts/transfer/application"
+	"skiff/internal/contexts/transfer/domain"
+	"skiff/internal/contexts/transfer/infrastructure/persistence"
 	"testing"
 )
 
@@ -83,5 +90,58 @@ func TestRemoveRecoversOnlyOwnedMuxScratch(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestDirectVideoRetryAfterInterruptedScratchCreation(t *testing.T) {
+	_, client, state := downloadServiceWithClient(t)
+	dir := t.TempDir()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, "contents") }))
+	defer srv.Close()
+	const id = "000000000000007a"
+	record := domain.Record{ID: id, URL: srv.URL + "/movie.mp4", Directory: dir, PageMedia: true, PrivateVideo: true, Name: "Clip.mp4", OutputName: "Clip.mp4", Status: domain.Failed, Failure: string(application.ErrInsufficientDiskSpace)}
+	spec := application.TransferSpec{ID: id, URL: record.URL, Directory: dir, OutputName: record.OutputName, DirectAttempt: record.OutputName, DirectVideo: true, PageMedia: true, Paused: true}
+	if err := client.Enqueue(t.Context(), spec); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.Execute(t.Context(), id, application.Remove); err != nil {
+		t.Fatal(err)
+	}
+	cache := filepath.Join(state, "media", id)
+	paths, err := filepath.Glob(filepath.Join(dir, ".skiff-work-*", "owner"))
+	if err != nil || len(paths) != 1 {
+		t.Fatal(paths, err)
+	}
+	init, err := filepath.Glob(filepath.Join(cache, "video-inputs", "*", "initialized"))
+	if err != nil || len(init) != 1 {
+		t.Fatal(init, err)
+	}
+	for _, f := range []string{paths[0], init[0], filepath.Join(filepath.Dir(paths[0]), "payload")} {
+		if err := os.Remove(f); err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+	}
+	// Without its owner marker this directory might now contain a user's files.
+	foreign := filepath.Join(filepath.Dir(paths[0]), "note")
+	if err := os.WriteFile(foreign, []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	repo := persistence.Repository{Path: filepath.Join(state, "interrupted-video.json")}
+	if err := repo.Save(t.Context(), application.State{Version: 1, Tasks: []domain.Record{record}}); err != nil {
+		t.Fatal(err)
+	}
+	s := application.New(client, repo, dir, nil)
+	if err := s.Open(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Execute(t.Context(), id, application.Retry); err != nil {
+		t.Fatal("retry after freeing space:", err)
+	}
+	movie := awaitTask(t, s, id, func(v application.TaskDTO) bool { return v.Status == "complete" || v.Status == "error" })
+	if movie.Status != "complete" {
+		t.Fatal(movie)
+	}
+	if b, err := os.ReadFile(foreign); err != nil || string(b) != "keep" {
+		t.Fatal(string(b), err)
 	}
 }
