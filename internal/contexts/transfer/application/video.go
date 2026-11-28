@@ -5,6 +5,7 @@ import (
 	"image"
 	"net/url"
 	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -122,6 +123,7 @@ func (s *Service) AddVideos(ctx context.Context, selected []VideoSelection, dire
 	if len(selected) == 0 {
 		return BatchResult{}, ErrLinksRequired
 	}
+	directory = filepath.Clean(strings.TrimSpace(directory))
 	var inputs []downloadInput
 	var deferred []string
 	for _, video := range selected {

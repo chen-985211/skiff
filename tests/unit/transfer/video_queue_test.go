@@ -54,7 +54,7 @@ func TestRediscoveredDASHMatchesLegacyQueuedTracks(t *testing.T) {
 	result, err := svc.AddVideos(t.Context(), []application.VideoSelection{
 		{Title: "Film", Format: application.VideoFormat{URL: mpd + "#skiff-dash-low", Extension: "mp4", Plan: track("/720")}, Subtitle: &application.VideoSubtitle{URL: "https://example.test/en.vtt", Language: "en", Extension: "vtt"}},
 		{Title: "Film", Format: application.VideoFormat{URL: mpd + "#skiff-dash-high", Extension: "mp4", Plan: track("/1080")}},
-	}, dir, 0, application.NetworkSettings{})
+	}, " "+dir+"/. ", 0, application.NetworkSettings{})
 	if err != nil || result.Duplicates != 1 || result.Added != 2 || state.state.Tasks[1].SubtitleFor != old {
 		t.Fatalf("legacy rendition and companion: %+v, %v", result, err)
 	}
