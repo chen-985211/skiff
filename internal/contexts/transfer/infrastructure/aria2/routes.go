@@ -111,8 +111,9 @@ func sourceClient(s application.TransferSpec) *http.Client {
 		if len(via) >= 10 {
 			return application.ErrTooManyRedirects
 		}
+		origin := application.HTTPOrigin(req.URL)
 		for _, prev := range via {
-			if !strings.EqualFold(prev.URL.Host, req.URL.Host) || req.URL.Scheme != prev.URL.Scheme {
+			if origin == "" || application.HTTPOrigin(prev.URL) != origin {
 				for line := range strings.Lines(s.Headers) {
 					k, _, _ := strings.Cut(line, ":")
 					req.Header.Del(k)

@@ -58,3 +58,31 @@ func TestBrowserHandoffConfirmsIndividualQueueOutcomes(t *testing.T) {
 		t.Fatal(got, f.enqueued)
 	}
 }
+
+func TestBrowserHeadersUseTheBrowserOrigin(t *testing.T) {
+	for _, tc := range []struct {
+		target, origin string
+		allowed        bool
+	}{
+		{"https://FILES.example:443/x", "https://files.example", true},
+		{"http://files.example:080/x", "http://files.example", true},
+		{"https://bücher.example/x", "https://xn--bcher-kva.example", true},
+		{"https://[0:0:0:0:0:0:0:1]/x", "https://[::1]", true},
+		{"https://files.example:444/x", "https://files.example", false},
+		{"http://files.example:443/x", "https://files.example", false},
+	} {
+		t.Run(tc.target, func(t *testing.T) {
+			f := &fakeEngine{}
+			s := service(t, f, &fakeRepo{})
+			link := application.BrowserLink{ID: strings.Repeat("a", 32), URL: tc.target, HeaderOrigin: tc.origin, Headers: "X-Test: scoped"}
+			result := s.AddBrowserLink(t.Context(), link)
+			if tc.allowed {
+				if result.Status != "added" || len(f.enqueued) != 1 || f.enqueued[0].Headers != link.Headers {
+					t.Fatalf("lost same-origin headers: %+v", result)
+				}
+			} else if result.Code != string(application.ErrMixedHeaderOrigins) || len(f.enqueued) != 0 {
+				t.Fatalf("unexpected cross-origin submission: %+v", result)
+			}
+		})
+	}
+}

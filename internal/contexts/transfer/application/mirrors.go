@@ -2,7 +2,12 @@ package application
 
 import (
 	"context"
+	"net"
+	"net/netip"
 	"net/url"
+	"strconv"
+
+	"golang.org/x/net/idna"
 	"path/filepath"
 	"skiff/internal/contexts/transfer/domain"
 	"slices"
@@ -32,8 +37,43 @@ func normalizeMirrors(text string, primary string) (string, error) {
 func sameOrigin(a, b string) bool {
 	x, ex := url.Parse(a)
 	y, ey := url.Parse(b)
-	return ex == nil && ey == nil && x.Scheme == y.Scheme && strings.EqualFold(x.Host, y.Host)
+	if ex != nil || ey != nil {
+		return false
+	}
+	origin := HTTPOrigin(x)
+	return origin != "" && origin == HTTPOrigin(y)
 }
+
+// HTTPOrigin normalizes browser and server URLs before scoping private headers.
+func HTTPOrigin(u *url.URL) string {
+	if u == nil || u.User != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return ""
+	}
+	host := u.Hostname()
+	if ip, err := netip.ParseAddr(host); err == nil {
+		host = ip.String()
+	} else {
+		ascii, err := idna.Lookup.ToASCII(host)
+		if err != nil {
+			return ""
+		}
+		host = strings.ToLower(ascii)
+	}
+	port := u.Port()
+	if port != "" {
+		number, err := strconv.ParseUint(port, 10, 16)
+		if err != nil {
+			return ""
+		}
+		port = strconv.FormatUint(number, 10)
+	} else if u.Scheme == "https" {
+		port = "443"
+	} else {
+		port = "80"
+	}
+	return u.Scheme + "://" + net.JoinHostPort(host, port)
+}
+
 func canFallBackToMirror(failure string) bool {
 	switch failure {
 	case domain.SourceUnavailable, ResumeUnsupported, domain.SourceChanged,

@@ -119,8 +119,8 @@ func (s *Service) queueDownloads(ctx context.Context, inputs []downloadInput, re
 	for i, input := range inputs {
 		if headers != "" {
 			u, _ := url.Parse(input.url)
-			current := strings.ToLower(u.Scheme + "://" + u.Host)
-			if u.Scheme == "ftp" || origin != "" && current != origin {
+			current := HTTPOrigin(u)
+			if current == "" || origin != "" && current != origin {
 				return BatchResult{}, ErrMixedHeaderOrigins
 			}
 			origin = current
