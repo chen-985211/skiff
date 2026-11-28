@@ -23,6 +23,7 @@ func (c *Client) ProbeResume(ctx context.Context, s application.TransferSpec, co
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	address := s.URL
+	encoding := "identity"
 	if s.Media != nil && len(s.Media.Tracks) > 0 && len(s.Media.Tracks[0]) > 0 {
 		pieces := mediaPieces{dir: filepath.Join(c.mediaCache(s.ID), "pieces")}
 		var err error
@@ -33,6 +34,7 @@ func (c *Client) ProbeResume(ctx context.Context, s application.TransferSpec, co
 		if address == "" {
 			return application.ResumeProbe{Ready: true}, nil
 		}
+		encoding = mediaAcceptEncoding
 		// Segments are committed whole. Probe the first missing object at its start.
 		completed, total = 0, 0
 	}
@@ -41,7 +43,7 @@ func (c *Client) ProbeResume(ctx context.Context, s application.TransferSpec, co
 		return application.ResumeProbe{}, domain.ErrorCode(domain.SourceUnavailable)
 	}
 	applyHeaders(req, s.Headers)
-	req.Header.Set("Accept-Encoding", "identity")
+	req.Header.Set("Accept-Encoding", encoding)
 	offset := strconv.FormatInt(max(0, completed-1), 10)
 	if completed > 0 {
 		req.Header.Set("Range", "bytes="+offset+"-"+offset)

@@ -46,7 +46,7 @@ func TestReopeningMediaCacheReclaimsOnlyAbandonedPieces(t *testing.T) {
 func TestSegmentedVideoResumesAtInterruptedSegment(t *testing.T) {
 	dir := t.TempDir()
 	mediaTool(t, "ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=128x96:rate=8", "-t", "3", "-c:v", "libx264", "-g", "8", "-sc_threshold", "0", "-f", "hls", "-hls_time", "1", filepath.Join(dir, "film.m3u8"))
-	for _, mode := range []string{"pause", "offline", "head-missing-tag", "gzip-vary"} {
+	for _, mode := range []string{"pause", "offline", "head-missing-tag", "gzip-vary", "gzip-only recovery"} {
 		t.Run(mode, func(t *testing.T) {
 			var firstGets atomic.Int32
 			var online atomic.Bool
@@ -90,6 +90,10 @@ func TestSegmentedVideoResumesAtInterruptedSegment(t *testing.T) {
 						}
 					}
 				case "/film1.ts":
+					if mode == "gzip-only recovery" && r.Header.Get("Accept-Encoding") != "gzip" {
+						w.WriteHeader(http.StatusNotAcceptable)
+						return
+					}
 					once.Do(func() { close(second) })
 					if !online.Load() {
 						if mode == "pause" {
