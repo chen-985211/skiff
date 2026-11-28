@@ -142,26 +142,43 @@ func (p *mediaPieces) serve(w http.ResponseWriter, r *http.Request, s applicatio
 	return err
 }
 
+// Both revalidation bytes and keepalives belong to the existing aria2 job.
+type validationStream struct {
+	mu sync.Mutex
+	w  http.ResponseWriter
+}
+
+func (s *validationStream) Write(b []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.w.Write(b)
+}
+
+func (s *validationStream) pulse() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, err := s.w.Write([]byte{0}); err != nil {
+		return err
+	}
+	return http.NewResponseController(s.w).Flush()
+}
+
 // aria2's idle timeout also applies to loopback streams. While validating
 // cached pieces, pulse only the private stream; muxing reads the piece files.
 func (p *mediaPieces) verifyWhileConnected(w http.ResponseWriter, ctx context.Context, client *http.Client, plan *application.MediaPlan, track, part int) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { done <- p.verifyResume(ctx, client, plan, track, part) }()
+	stream := &validationStream{w: w}
+	go func() { done <- p.verifyResume(ctx, client, plan, track, part, stream) }()
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
-	controller := http.NewResponseController(w)
 	for {
 		select {
 		case err := <-done:
 			return err
 		case <-ticker.C:
-			_, err := w.Write([]byte{0})
-			if err == nil {
-				err = controller.Flush()
-			}
-			if err != nil {
+			if err := stream.pulse(); err != nil {
 				cancel()
 				<-done
 				return err

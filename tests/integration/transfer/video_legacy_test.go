@@ -3,12 +3,14 @@
 package transfer_test
 
 import (
+	"bytes"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"skiff/internal/contexts/transfer/application"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -123,4 +125,63 @@ func TestStalledCheckpointBodyReleasesDownloadSlot(t *testing.T) {
 		t.Fatal(err)
 	}
 	awaitTaskWithin(t, s, id, 16*time.Second, func(v application.TaskDTO) bool { return v.Status == "waiting_network" })
+}
+
+func TestCheckpointValidationUsesEngineBandwidthLimits(t *testing.T) {
+	for _, limit := range []string{"task", "global"} {
+		t.Run(limit, func(t *testing.T) {
+			t.Parallel()
+			data := bytes.Repeat([]byte("bandwidth"), 256<<10)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/last" {
+					fmt.Fprint(w, "end")
+					return
+				}
+				w.Write(data)
+			}))
+			defer srv.Close()
+			_, client, state := downloadServiceWithClient(t)
+			const id = "0000000000000001"
+			dir := filepath.Join(state, "media", id, "pieces")
+			if err := os.MkdirAll(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range []string{"0-0", "0-1"} {
+				if err := os.WriteFile(filepath.Join(dir, name), data, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			spec := application.TransferSpec{ID: id, Directory: t.TempDir(), Media: &application.MediaPlan{
+				Tracks: [][]string{{srv.URL + "/one", srv.URL + "/two", srv.URL + "/last"}},
+			}}
+			const rate = 1 << 20
+			if limit == "global" {
+				if err := client.SetDownloadLimit(t.Context(), "", rate); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				spec.DownloadLimit = rate
+			}
+			start := time.Now()
+			if err := client.Enqueue(t.Context(), spec); err != nil {
+				t.Fatal(err)
+			}
+			rpc := testAria2RPC(t, state)
+			for {
+				var row struct{ Status, CompletedLength string }
+				rpc("tellStatus", &row, id, []string{"status", "completedLength"})
+				if row.Status == "complete" {
+					accounted, err := strconv.Atoi(row.CompletedLength)
+					if err != nil || accounted < 2*len(data) || time.Since(start) < 2*time.Second {
+						t.Fatalf("%s cap bypassed: %d of %d cached bytes accounted for in %v", limit, accounted, 2*len(data), time.Since(start))
+					}
+					break
+				}
+				if row.Status == "error" || time.Since(start) > 20*time.Second {
+					t.Fatalf("private transfer ended with %+v", row)
+				}
+				time.Sleep(50 * time.Millisecond)
+			}
+		})
+	}
 }

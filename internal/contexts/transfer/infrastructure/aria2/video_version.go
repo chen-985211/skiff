@@ -36,16 +36,14 @@ func savePieceVersion(name string, version domain.SourceVersion) error {
 	return persistence.WriteAtomic(path, b)
 }
 
-func verifyManifest(ctx context.Context, client *http.Client, m domain.MediaManifest) error {
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	resp, err := openMediaSource(ctx, client, m.Resource)
+func verifyManifest(ctx context.Context, client *http.Client, m domain.MediaManifest, transfer io.Writer) error {
+	resp, err := openValidationSource(ctx, client, m.Resource)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
 	hash := sha256.New()
-	if _, err := io.Copy(hash, io.LimitReader(resp.Body, (2<<20)+1)); err != nil {
+	if _, err := io.Copy(io.MultiWriter(hash, transfer), io.LimitReader(resp.Body, (2<<20)+1)); err != nil {
 		if connectionInterrupted(err) {
 			return err
 		}
@@ -64,21 +62,49 @@ type cachedPieceCheck struct {
 
 const mediaValidationIdle = 10 * time.Second
 
+// Only time spent waiting for the upstream counts as idle. Forwarding the
+// previous read to a heavily rate-limited aria2 transfer can legitimately take longer.
 type validationBody struct {
-	io.Reader
-	idle *time.Timer
+	io.ReadCloser
+	ctx    context.Context
+	cancel context.CancelCauseFunc
+	idle   *time.Timer
 }
 
-func (b validationBody) Read(buf []byte) (int, error) {
-	n, err := b.Reader.Read(buf)
-	if n > 0 {
-		b.idle.Reset(mediaValidationIdle)
+func (b *validationBody) Read(buf []byte) (int, error) {
+	b.idle.Reset(mediaValidationIdle)
+	n, err := b.ReadCloser.Read(buf)
+	b.idle.Stop()
+	if err != nil && context.Cause(b.ctx) != nil {
+		err = context.Cause(b.ctx)
 	}
 	return n, err
 }
 
+func (b *validationBody) Close() error {
+	b.idle.Stop()
+	b.cancel(nil)
+	return b.ReadCloser.Close()
+}
+
+func openValidationSource(ctx context.Context, client *http.Client, address string) (*http.Response, error) {
+	ctx, cancel := context.WithCancelCause(ctx)
+	idle := time.AfterFunc(mediaValidationIdle, func() { cancel(context.DeadlineExceeded) })
+	resp, err := openMediaSource(ctx, client, address)
+	idle.Stop()
+	if err != nil {
+		if cause := context.Cause(ctx); cause != nil {
+			err = cause
+		}
+		cancel(nil)
+		return nil, err
+	}
+	resp.Body = &validationBody{resp.Body, ctx, cancel, idle}
+	return resp, nil
+}
+
 // Compare actual bytes when metadata cannot establish the cached representation.
-func (p cachedPieceCheck) compareContents(ctx context.Context, client *http.Client) error {
+func (p cachedPieceCheck) compareContents(ctx context.Context, client *http.Client, transfer io.Writer) error {
 	file, err := os.Open(p.path)
 	if err != nil {
 		return downloadDirectoryError(err)
@@ -92,20 +118,15 @@ func (p cachedPieceCheck) compareContents(ctx context.Context, client *http.Clie
 	if _, err := io.Copy(local, cancellableReader{file, ctx}); err != nil {
 		return downloadDirectoryError(err)
 	}
-	ctx, cancel := context.WithCancelCause(ctx)
-	defer cancel(nil)
-	idle := time.AfterFunc(mediaValidationIdle, func() { cancel(context.DeadlineExceeded) })
-	defer idle.Stop()
-	resp, err := openMediaSource(ctx, client, p.address)
+	resp, err := openValidationSource(ctx, client, p.address)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
-	idle.Reset(mediaValidationIdle)
 	if resp.ContentLength >= 0 && resp.ContentLength != info.Size() {
 		return domain.ErrorCode(domain.SourceChanged)
 	}
-	n, err := io.Copy(remote, io.LimitReader(validationBody{resp.Body, idle}, info.Size()+1))
+	n, err := io.Copy(io.MultiWriter(remote, transfer), io.LimitReader(resp.Body, info.Size()+1))
 	if err != nil {
 		if cause := context.Cause(ctx); cause != nil {
 			return cause
@@ -124,10 +145,10 @@ func (p cachedPieceCheck) compareContents(ctx context.Context, client *http.Clie
 	return nil
 }
 
-func (p cachedPieceCheck) verify(ctx context.Context, client *http.Client) error {
+func (p cachedPieceCheck) verify(ctx context.Context, client *http.Client, transfer io.Writer) error {
 	v := p.version
 	if !v.Verified() || v.Resource == "" {
-		return p.compareContents(ctx, client)
+		return p.compareContents(ctx, client, transfer)
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -163,7 +184,7 @@ func (p cachedPieceCheck) verify(ctx context.Context, client *http.Client) error
 			if current.Resource != v.Resource {
 				// Entity tags belong to a resource. Rotating CDN links can
 				// still be adopted when the actual bytes match our checkpoint.
-				return p.compareContents(ctx, client)
+				return p.compareContents(ctx, client, transfer)
 			}
 			if v.Changed(current) {
 				return domain.ErrorCode(domain.SourceChanged)
@@ -181,9 +202,9 @@ func (p cachedPieceCheck) verify(ctx context.Context, client *http.Client) error
 	return application.ErrVideoSource
 }
 
-func (p *mediaPieces) verifyResume(ctx context.Context, client *http.Client, plan *application.MediaPlan, track, part int) error {
+func (p *mediaPieces) verifyResume(ctx context.Context, client *http.Client, plan *application.MediaPlan, track, part int, transfer io.Writer) error {
 	for _, m := range plan.Manifests {
-		if err := verifyManifest(ctx, client, m); err != nil {
+		if err := verifyManifest(ctx, client, m, transfer); err != nil {
 			return err
 		}
 	}
@@ -227,7 +248,7 @@ func (p *mediaPieces) verifyResume(ctx context.Context, client *http.Client, pla
 				if ctx.Err() != nil {
 					return
 				}
-				if err := v.verify(ctx, client); err != nil {
+				if err := v.verify(ctx, client, transfer); err != nil {
 					cancel(err)
 					return
 				}
