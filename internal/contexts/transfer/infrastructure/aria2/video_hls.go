@@ -121,9 +121,13 @@ func (m mediaPage) hls(ctx context.Context, address string, height int) ([]appli
 		seconds  int
 		manifest domain.MediaManifest
 	}
+	var readErr error
 	get := func(u string) track {
 		b, url, manifest, e := m.manifest(ctx, u)
 		if e != nil {
+			if readErr == nil {
+				readErr = e
+			}
 			return track{}
 		}
 		parts, _, d, ok := hlsPieces(strings.Split(string(b), "\n"), url)
@@ -170,6 +174,9 @@ func (m mediaPage) hls(ctx context.Context, address string, height int) ([]appli
 		duration = max(duration, d)
 	}
 	if len(result) == 0 {
+		if readErr != nil {
+			return nil, 0, nil, readErr
+		}
 		return nil, 0, nil, application.ErrVideoSource
 	}
 	return result, duration, subs, nil
