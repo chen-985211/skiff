@@ -3,9 +3,10 @@ package aria2
 import (
 	"context"
 	"errors"
-	"io"
 	"io/fs"
 	"os"
+
+	"skiff/internal/contexts/transfer/infrastructure/persistence"
 )
 
 // The temporary file and destination share a directory. Prefer an exclusive
@@ -26,14 +27,5 @@ func publishNewFile(ctx context.Context, src, dest string) error {
 		return err
 	}
 	defer in.Close()
-	out, err := os.OpenFile(dest, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if err != nil {
-		return err
-	}
-	_, err = io.Copy(out, cancellableReader{in, ctx})
-	err = errors.Join(err, out.Sync(), out.Close())
-	if err != nil {
-		_ = os.Remove(dest)
-	}
-	return err
+	return persistence.CopyNewFile(dest, cancellableReader{in, ctx})
 }
