@@ -83,3 +83,34 @@ func TestDirectHLSDetectsAudioInTransportStreamAtMerge(t *testing.T) {
 		t.Fatal(codec)
 	}
 }
+
+func TestExplicitVideoRenditionRequiresVideoStream(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	mediaTool(t, "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=450", "-t", "0.5", "-c:a", "aac", "-f", "mpegts", filepath.Join(dir, "only.ts"))
+	for name, body := range map[string]string{
+		"clip.m3u8":  "#EXTM3U\n#EXTINF:0.5,\nonly.ts\n#EXT-X-ENDLIST\n",
+		"movie.m3u8": "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1200000,RESOLUTION=1280x720,CODECS=\"avc1.4d401f\"\nclip.m3u8\n",
+		"movie.mpd":  "<MPD><Period><AdaptationSet contentType='video'><Representation id='720' height='720'><BaseURL>only.ts</BaseURL></Representation></AdaptationSet></Period></MPD>",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	srv := httptest.NewServer(http.FileServer(http.Dir(dir)))
+	defer srv.Close()
+	for _, name := range []string{"movie.mpd", "movie.m3u8"} {
+		s := downloadService(t)
+		vs, err := s.FindVideos(t.Context(), srv.URL+"/"+name, application.NetworkSettings{})
+		if err != nil || len(vs) != 1 || len(vs[0].Formats) != 1 {
+			t.Fatal(vs, err)
+		}
+		if _, err := s.AddVideos(t.Context(), []application.VideoSelection{{Title: "Movie", Format: vs[0].Formats[0]}}, s.Snapshot().Directory, 0, application.NetworkSettings{}); err != nil {
+			t.Fatal(err)
+		}
+		row := awaitTask(t, s, s.Snapshot().Tasks[0].ID, func(row application.TaskDTO) bool { return row.Status == "complete" || row.Status == "error" })
+		if row.Status != "error" || row.Failure != string(application.ErrVideoMerge) {
+			t.Errorf("%s exposed audio as a completed video: %s, %s", name, row.Status, row.Failure)
+		}
+	}
+}

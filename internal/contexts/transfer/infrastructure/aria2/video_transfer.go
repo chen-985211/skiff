@@ -321,8 +321,14 @@ func mergeMedia(ctx context.Context, j *mediaJob) (string, error) {
 	} else if j.spec.Media.AudioOnly {
 		args = append(args, "-map", "0:a:0")
 	} else {
-		// A single HLS transport stream may carry only audio even when the playlist omits CODECS.
-		args = append(args, "-map", "0:v:0?", "-map", "0:a?")
+		video := "0:v:0"
+		plan := j.spec.Media
+		// A legacy standalone HLS playlist also has no declared stream type.
+		legacyHLS := plan.StreamType == "" && len(plan.Manifests) == 1 && plan.Manifests[0].Resource == j.spec.URL && application.MediaExtension(j.spec.URL) == "m3u8"
+		if plan.StreamType == "auto" || legacyHLS {
+			video += "?"
+		}
+		args = append(args, "-map", video, "-map", "0:a?")
 	}
 	if err := os.MkdirAll(j.spec.Directory, 0755); err != nil {
 		return "", downloadDirectoryError(err)

@@ -3,6 +3,8 @@ package domain
 // MediaPlan describes the ordered pieces of a public on-demand rendition.
 // The first track holds video (or standalone audio); a second holds its accompanying audio.
 type MediaPlan struct {
+	// Single-track HLS can omit all stream type information.
+	StreamType string          `json:",omitempty"`
 	SourcePage string          `json:",omitempty"`
 	Manifests  []MediaManifest `json:",omitempty"`
 	Seconds    int

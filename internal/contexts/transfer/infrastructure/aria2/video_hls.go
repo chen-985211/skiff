@@ -42,6 +42,13 @@ func onlyAudioCodecs(codecs string) bool {
 	return true
 }
 
+func hlsStreamType(unknown bool) string {
+	if unknown {
+		return "auto"
+	}
+	return "video"
+}
+
 func hlsAudioFormat(address string, parts []string, manifests ...domain.MediaManifest) application.VideoFormat {
 	return application.VideoFormat{URL: address, Extension: "m4a", AudioOnly: true, Plan: &application.MediaPlan{Tracks: [][]string{parts}, AudioOnly: true, Manifests: manifests}}
 }
@@ -107,7 +114,7 @@ func (m mediaPage) hls(ctx context.Context, address string, height int) ([]appli
 		if audioSegments(pieces) {
 			return []application.VideoFormat{hlsAudioFormat(address, pieces, master)}, dur, subs, nil
 		}
-		return []application.VideoFormat{{URL: address, Height: height, Extension: "mp4", Plan: &application.MediaPlan{Tracks: [][]string{pieces}, Manifests: []domain.MediaManifest{master}}}}, dur, subs, nil
+		return []application.VideoFormat{{URL: address, Height: height, Extension: "mp4", Plan: &application.MediaPlan{StreamType: hlsStreamType(height == 0), Tracks: [][]string{pieces}, Manifests: []domain.MediaManifest{master}}}}, dur, subs, nil
 	}
 	type track struct {
 		parts    []string
@@ -159,7 +166,7 @@ func (m mediaPage) hls(ctx context.Context, address string, height int) ([]appli
 			tracks = append(tracks, audio.parts)
 			manifests = append(manifests, audio.manifest)
 		}
-		result = append(result, application.VideoFormat{URL: v.url, Height: v.height, Extension: "mp4", Plan: &application.MediaPlan{Tracks: tracks, Manifests: manifests}})
+		result = append(result, application.VideoFormat{URL: v.url, Height: v.height, Extension: "mp4", Plan: &application.MediaPlan{StreamType: hlsStreamType(v.inferAudio), Tracks: tracks, Manifests: manifests}})
 		duration = max(duration, d)
 	}
 	if len(result) == 0 {
