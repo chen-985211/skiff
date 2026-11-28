@@ -4,6 +4,7 @@ package transfer_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -139,5 +140,56 @@ func TestReopenVerifiesMediaReceiptBeforeDiscardingPieces(t *testing.T) {
 				t.Fatal("confirmed task kept the pieces", err)
 			}
 		})
+	}
+}
+
+// An undurable receipt for a large file must not consume the deadline shared
+// by startup and unrelated queue entries. The sparse file uses no media blocks.
+func TestLargeReceiptDoesNotBlockQueueStartup(t *testing.T) {
+	t.Parallel()
+	_, client, state := downloadServiceWithClient(t)
+	directory := t.TempDir()
+	const id = "00000000000000ac"
+	path := filepath.Join(directory, "large.mp4")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const size int64 = 8 << 30
+	if err := f.Truncate(size); err != nil {
+		f.Close()
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	cache := filepath.Join(state, "media", id)
+	if err := os.MkdirAll(cache, 0700); err != nil {
+		t.Fatal(err)
+	}
+	receipt, err := json.Marshal(map[string]any{"Name": "large.mp4", "Size": size, "SHA256": strings.Repeat("0", 64)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cache, "output"), receipt, 0600); err != nil {
+		t.Fatal(err)
+	}
+	record := domain.Record{ID: id, URL: "http://127.0.0.1/large.m3u8", Directory: directory, OutputName: "large.mp4", Status: domain.Active, Media: &domain.MediaPlan{Tracks: [][]string{{"http://127.0.0.1/segment"}}}}
+	history := domain.Record{ID: "00000000000000ad", Name: "other.pdf", Directory: directory, Status: domain.Complete}
+	repo := persistence.Repository{Path: filepath.Join(state, "tasks-large.json")}
+	if err := repo.Save(t.Context(), application.State{Version: 1, Tasks: []domain.Record{record, history}}); err != nil {
+		t.Fatal(err)
+	}
+	s := application.New(client, repo, directory, nil)
+	ctx, cancel := context.WithTimeout(t.Context(), 400*time.Millisecond)
+	defer cancel()
+	if err := s.Open(ctx); err != nil {
+		t.Fatal("receipt hash held up startup:", err)
+	}
+	if tasks := s.Snapshot().Tasks; len(tasks) != 2 || tasks[1].Status != "complete" {
+		t.Fatal(tasks)
+	}
+	if err := s.Execute(t.Context(), id, application.Remove); err != nil {
+		t.Fatal(err)
 	}
 }

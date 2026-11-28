@@ -123,35 +123,38 @@ func (intent publicationIntent) match(ctx context.Context, dir string) (string, 
 	return dest, nil
 }
 
-func readOutputReceipt(ctx context.Context, j *mediaJob) (string, error) {
+func readOutputReceipt(j *mediaJob) (*publicationIntent, error) {
 	path := filepath.Join(j.dir, "output")
 	info, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return "", nil
+		return nil, nil
 	}
 	if err != nil {
-		return "", downloadDirectoryError(err)
+		return nil, downloadDirectoryError(err)
 	}
 	if !info.Mode().IsRegular() {
-		return "", nil
+		return nil, nil
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return "", downloadDirectoryError(err)
+		return nil, downloadDirectoryError(err)
 	}
 	var intent publicationIntent
 	if err := json.Unmarshal(data, &intent); err != nil {
 		// Old receipts have only a name. Reassemble the cached output to verify its bytes.
 		if !receiptName(string(data)) {
-			return "", application.ErrVideoMerge
+			return nil, application.ErrVideoMerge
 		}
 		j.legacyOutput = string(data)
 		if _, err := os.Stat(j.spec.Directory); err != nil {
-			return "", downloadDirectoryError(err)
+			return nil, downloadDirectoryError(err)
 		}
-		return "", nil
+		return nil, nil
 	}
-	return intent.match(ctx, j.spec.Directory)
+	if _, err := os.Stat(j.spec.Directory); err != nil {
+		return nil, downloadDirectoryError(err)
+	}
+	return &intent, nil
 }
 
 // Exclusive publication and the queue receipt can live on different volumes.

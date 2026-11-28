@@ -19,6 +19,7 @@ import (
 )
 
 type mediaJob struct {
+	checking     bool
 	legacyOutput string
 	outMicros    atomic.Int64
 	spec         application.TransferSpec
@@ -30,6 +31,7 @@ type mediaJob struct {
 	result       *application.Observation
 }
 type mediaJobs struct {
+	checks chan struct{}
 	mu     sync.Mutex
 	jobs   map[string]*mediaJob
 	pieces map[string]*mediaPieces
@@ -88,43 +90,97 @@ func (c *Client) enqueueMedia(ctx context.Context, s application.TransferSpec) e
 		}
 	}
 	j := &mediaJob{spec: s, dir: cache, paused: s.Paused}
-	published, err := readOutputReceipt(ctx, j)
+	receipt, err := readOutputReceipt(j)
 	if err != nil {
 		return err
 	}
-	if published != "" {
-		j.result = mediaComplete(s.ID, published)
-	} else if ready, err := os.Stat(filepath.Join(cache, "ready")); errors.Is(err, os.ErrNotExist) {
-		j.pieces, err = c.media.openPieces(cache)
-		if err != nil {
-			return downloadDirectoryError(err)
-		}
-		_, size, err := j.pieces.next(ctx, s.Media.Tracks)
-		if err != nil {
+	if receipt == nil {
+		if _, err := c.prepareMedia(ctx, j); err != nil {
 			return err
 		}
-		j.pieces.bytes.Store(size)
-		source, err := c.routes.register(s, j.pieces)
-		if err != nil {
-			return err
-		}
-		opts := map[string]string{"gid": s.ID, "dir": cache, "out": "incoming", "pause": strconv.FormatBool(s.Paused), "max-connection-per-server": "1", "split": "1", "allow-overwrite": "true", "auto-file-renaming": "false", "continue": "false", "file-allocation": "none", "no-proxy": "127.0.0.1", "all-proxy": "", "max-download-limit": strconv.FormatInt(s.DownloadLimit, 10), "max-tries": "1"}
-		if err = c.call(ctx, "aria2.addUri", []any{[]string{source}, opts}, nil); err != nil {
-			c.routes.remove(s.ID)
-			return err
-		}
-	} else if err != nil {
-		return downloadDirectoryError(err)
-	} else if ready.Size() == 0 {
-		j.pieces = &mediaPieces{dir: filepath.Join(cache, "pieces")}
 	}
 	c.media.mu.Lock()
 	if c.media.jobs == nil {
 		c.media.jobs = map[string]*mediaJob{}
 	}
 	c.media.jobs[s.ID] = j
+	if receipt != nil {
+		if c.media.checks == nil {
+			c.media.checks = make(chan struct{}, 2)
+		}
+		j.checking = true
+		verifyCtx, cancel := context.WithCancel(context.Background())
+		j.cancel, j.done = cancel, make(chan struct{})
+		go c.checkReceipt(verifyCtx, j, *receipt)
+	}
 	c.media.mu.Unlock()
 	return nil
+}
+
+// Prepare the cached merge, or enqueue its missing input. A receipt check uses
+// a paused input so the user can change the task's state during verification.
+func (c *Client) prepareMedia(ctx context.Context, j *mediaJob) (bool, error) {
+	cache, s := j.dir, j.spec
+	if ready, err := os.Stat(filepath.Join(cache, "ready")); errors.Is(err, os.ErrNotExist) {
+		j.pieces, err = c.media.openPieces(cache)
+		if err != nil {
+			return false, downloadDirectoryError(err)
+		}
+		_, size, err := j.pieces.next(ctx, s.Media.Tracks)
+		if err != nil {
+			return false, err
+		}
+		j.pieces.bytes.Store(size)
+		source, err := c.routes.register(s, j.pieces)
+		if err != nil {
+			return false, err
+		}
+		opts := map[string]string{"gid": s.ID, "dir": cache, "out": "incoming", "pause": strconv.FormatBool(s.Paused), "max-connection-per-server": "1", "split": "1", "allow-overwrite": "true", "auto-file-renaming": "false", "continue": "false", "file-allocation": "none", "no-proxy": "127.0.0.1", "all-proxy": "", "max-download-limit": strconv.FormatInt(s.DownloadLimit, 10), "max-tries": "1"}
+		if err = c.call(ctx, "aria2.addUri", []any{[]string{source}, opts}, nil); err != nil {
+			c.routes.remove(s.ID)
+			return false, err
+		}
+		return true, nil
+	} else if err != nil {
+		return false, downloadDirectoryError(err)
+	} else if ready.Size() == 0 {
+		j.pieces = &mediaPieces{dir: filepath.Join(cache, "pieces")}
+	}
+	return false, nil
+}
+
+func (c *Client) checkReceipt(ctx context.Context, j *mediaJob, receipt publicationIntent) {
+	var filename string
+	var err error
+	select {
+	case c.media.checks <- struct{}{}:
+		filename, err = receipt.match(ctx, j.spec.Directory)
+		<-c.media.checks
+	case <-ctx.Done():
+		err = ctx.Err()
+	}
+	pending := mediaJob{dir: j.dir, spec: j.spec}
+	pending.spec.Paused = true
+	var queued bool
+	if err == nil && filename == "" {
+		queued, err = c.prepareMedia(ctx, &pending)
+	}
+	c.media.mu.Lock()
+	defer c.media.mu.Unlock()
+	j.pieces = pending.pieces
+	if queued && !j.paused && ctx.Err() == nil {
+		err = c.call(ctx, "aria2.unpause", []any{j.spec.ID}, nil)
+	}
+	if err == nil && filename != "" {
+		j.result = mediaComplete(j.spec.ID, filename)
+	} else if err != nil && ctx.Err() == nil {
+		j.result = &application.Observation{ID: j.spec.ID, Name: j.spec.OutputName, Status: "error", Failure: string(application.CodeOf(err))}
+	}
+	j.checking = false
+	close(j.done)
+	j.done = nil
+	j.cancel()
+	j.cancel = nil
 }
 func (c *Client) mediaCache(id string) string {
 	raw, e := hex.DecodeString(id)
@@ -168,8 +224,13 @@ func (g *mediaJobs) action(id string, cmd application.Command) bool {
 		g.mu.Unlock()
 		return false
 	}
+	if j.checking && (cmd == application.Resume || cmd == application.Pause) {
+		j.paused = cmd == application.Pause
+		g.mu.Unlock()
+		return true
+	}
 	_, err := os.Stat(filepath.Join(j.dir, "ready"))
-	cached := err == nil
+	cached := err == nil || j.result != nil
 	if cmd == application.Resume {
 		j.paused = false
 	}
@@ -199,7 +260,7 @@ func (g *mediaJobs) observe(all []application.Observation) []application.Observa
 			o = all[i]
 		}
 		ready := filepath.Join(j.dir, "ready")
-		if o.Status == "complete" && j.result == nil && j.done == nil {
+		if !j.checking && o.Status == "complete" && j.result == nil && j.done == nil {
 			if _, e := os.Stat(ready); errors.Is(e, os.ErrNotExist) {
 				// Older versions stored a multipart body in ready. New transfers
 				// have independently committed pieces and need only a completion marker.
@@ -215,7 +276,12 @@ func (g *mediaJobs) observe(all []application.Observation) []application.Observa
 		}
 		o.Name = j.spec.OutputName
 		o.Path = ""
-		if j.result != nil {
+		if j.checking {
+			o.Status = "active"
+			if j.paused {
+				o.Status = "paused"
+			}
+		} else if j.result != nil {
 			o = *j.result
 		} else if _, err := os.Stat(ready); err == nil {
 			if j.paused {
@@ -258,7 +324,6 @@ func (g *mediaJobs) finish(ctx context.Context, j *mediaJob) {
 	defer g.mu.Unlock()
 	if err == nil {
 		j.result = mediaComplete(j.spec.ID, filename)
-
 	} else if ctx.Err() == nil {
 		j.result = &application.Observation{ID: j.spec.ID, Name: j.spec.OutputName, Status: "error", Failure: string(application.CodeOf(err))}
 	}
