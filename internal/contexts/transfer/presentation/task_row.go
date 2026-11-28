@@ -71,7 +71,11 @@ func (v *View) rowActions(c *ui.Context, t application.TaskDTO, displayStatus st
 		case t.CanResume:
 			label, text, icon, cmd = tr(c, "task.resume"), tr(c, "common.resume"), "play", application.Resume
 		case t.VideoRecovery.Page != "":
-			label, text, icon = tr(c, "video.rediscover"), tr(c, "video.rediscover"), "retry"
+			key := "video.rediscover"
+			if t.VideoRecovery.SubtitleTaskID != "" {
+				key = "video.findCaptionsAgain"
+			}
+			label, text, icon = tr(c, key), tr(c, key), "retry"
 		case t.NeedsFTPLogin:
 			label, text, icon = tr(c, "ftp.signIn"), tr(c, "ftp.signIn"), "download"
 		case t.CanRetry:

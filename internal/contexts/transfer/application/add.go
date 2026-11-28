@@ -36,6 +36,7 @@ func (s *Service) AddBatchWithConnections(ctx context.Context, text, directory s
 }
 
 type AddOptions struct {
+	subtitleTaskID  string
 	browserID       string
 	Network         NetworkSettings `json:",omitzero"`
 	Mirrors         string
@@ -138,6 +139,11 @@ func (s *Service) queueDownloads(ctx context.Context, inputs []downloadInput, re
 			return result, err
 		}
 	}
+	if opts.subtitleTaskID != "" {
+		if err := s.bindRecoveredSubtitles(opts.subtitleTaskID, inputs); err != nil {
+			return BatchResult{}, err
+		}
+	}
 	pending := make(map[string][]domain.Record)
 	queuedVideoNames := make(map[string]string)
 	for _, task := range s.tasks {
@@ -154,7 +160,7 @@ func (s *Service) queueDownloads(ctx context.Context, inputs []downloadInput, re
 	for i, input := range inputs {
 		task := domain.NewTask("", input.url, directory)
 		ownerName := queuedVideoNames[input.subtitleFor]
-		if ownerName != "" {
+		if ownerName != "" && opts.subtitleTaskID == "" {
 			input.matchQueuedVideo(ownerName)
 		}
 		if input.duplicate(pending[task.Record().URL], ownerName != "") {

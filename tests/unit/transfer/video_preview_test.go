@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/egoist/mygo/ui"
+	"path/filepath"
 	"skiff/internal/contexts/transfer/application"
 	"skiff/internal/contexts/transfer/domain"
 	"skiff/internal/contexts/transfer/presentation"
@@ -166,6 +167,72 @@ func TestChangedVideoReopensDiscoveryAndPreservesCheckpointAndDraft(t *testing.T
 			v.OpenNew()
 			if v.URLs != "https://draft.test/my-download" {
 				t.Fatalf("lost previous draft: %s", v.URLs)
+			}
+		})
+	}
+}
+
+func TestRediscoverFailedSubtitleKeepsCompletedVideo(t *testing.T) {
+	const master = "https://example.test/master.m3u8"
+	const variant = "https://example.test/720.m3u8"
+	const subURL = "https://example.test/new-en.m3u8"
+	for _, mode := range []string{"legacy", "current", "no tracks on owner"} {
+		legacy := mode == "legacy"
+		t.Run(mode, func(t *testing.T) {
+			dir := t.TempDir()
+			owner := domain.Record{ID: "movie", URL: variant, Directory: dir, Name: "Talk.1.mp4", OutputName: "Talk.mp4", Path: filepath.Join(dir, "Talk.1.mp4"), Status: domain.Complete, PageMedia: true, Media: &domain.MediaPlan{Manifests: []domain.MediaManifest{{SourceVersion: domain.SourceVersion{Resource: master}}}}}
+			failed := domain.Record{ID: "subtitle", URL: "https://example.test/old-en.m3u8", Directory: dir, Name: "Talk.en.vtt", OutputName: "Talk.en.vtt", Status: domain.Failed, Failure: domain.SourceChanged, Completed: 103, PageMedia: true, SubtitleFor: variant, Media: &domain.MediaPlan{WebVTT: true}}
+			if !legacy {
+				failed.Media.SourcePage = master
+			}
+			repo := &fakeRepo{state: application.State{Tasks: []domain.Record{owner, failed}}}
+			engine := &fakeEngine{}
+			var next int
+			svc := application.New(engine, repo, dir, func() string { next++; return fmt.Sprint(next) }, application.WithVideoReader(func(_ context.Context, page string, _ application.NetworkSettings) ([]application.PageVideo, error) {
+				if page != master {
+					t.Errorf("subtitle recovery opened %s", page)
+				}
+				items := []application.PageVideo{
+					{Title: "Other", Formats: []application.VideoFormat{{URL: "https://example.test/other.mp4", Extension: "mp4"}}, Subtitles: []application.VideoSubtitle{{URL: "https://example.test/other.vtt", Language: "en", Label: "Other captions", Extension: "vtt"}}},
+					{Title: "Talk", Formats: []application.VideoFormat{{URL: variant, Extension: "mp4"}}, Subtitles: []application.VideoSubtitle{
+						{URL: "https://example.test/jp.vtt", Language: "ja", Label: "日本語", Extension: "vtt"},
+						{URL: subURL, Language: "en", Label: "English", Extension: "vtt", Plan: &application.MediaPlan{WebVTT: true, Tracks: [][]string{{"https://example.test/new.vtt"}}}},
+					}},
+				}
+				if mode == "no tracks on owner" {
+					items[1].Subtitles = nil
+				}
+				return items, nil
+			}))
+			if err := svc.Open(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if got := svc.Snapshot().Tasks[1].VideoRecovery.Page; got != master {
+				t.Fatalf("reopened %s, want master playlist", got)
+			}
+			done := make(chan func(), 1)
+			v := presentation.New(svc, presentation.Actions{Dispatch: func(f func()) { done <- f }})
+			v.Snapshot = svc.Snapshot()
+			scene := interactionScene(v, 930, 610)
+			chooseSource(t, scene, "重新查找字幕")
+			attachmentCompletion(t, done)()
+			scene.Advance(time.Second)
+			if mode == "no tracks on owner" {
+				if !scene.HasText("此页面没有可下载的字幕。") {
+					t.Fatalf("offered unrelated tracks: %v", scene.Texts())
+				}
+				return
+			}
+			if field, ok := scene.AccessByRole(ui.RoleMenuButton, "字幕"); !ok || field.Value != "English" {
+				t.Fatalf("recovery did not select original language: %+v", field)
+			}
+			if _, ok := scene.AccessByRole(ui.RoleMenuButton, "格式"); ok {
+				t.Fatal("subtitle recovery offered a video download format")
+			}
+			chooseSource(t, scene, "开始下载")
+			attachmentCompletion(t, done)()
+			if len(engine.enqueued) != 1 || engine.enqueued[0].URL != subURL || engine.enqueued[0].OutputName != "Talk.1.en.vtt" || len(repo.state.Tasks) != 3 || repo.state.Tasks[2].SubtitleFor != variant || repo.state.Tasks[0].Status != domain.Complete || repo.state.Tasks[1].Completed != 103 {
+				t.Fatalf("subtitle recovery changed companion or checkpoint: %+v, %+v", engine.enqueued, repo.state.Tasks)
 			}
 		})
 	}

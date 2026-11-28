@@ -10,6 +10,7 @@ import (
 )
 
 type attachmentDraft struct {
+	recovery    application.VideoRecovery
 	focusBack   bool
 	lookupVideo bool
 	video       bool
@@ -169,6 +170,9 @@ func (v *View) resultsHeader(c *ui.Context, p palette, phase float32, active boo
 	key := "attachments.files"
 	if a.video {
 		key = "video.list"
+		if a.recovery.SubtitleTaskID != "" {
+			key = "video.subtitles"
+		}
 	}
 	row := ui.Row(c.Key("result-navigation")).Transition(pageFade).Absolute().Left(0).Right(0).Top(0).Bottom(0).
 		AlignItems(ui.Center).Gap(formLabelGap).Opacity(editorOpacity(phase)).IgnoreInput(!active).AccessHidden(!active)

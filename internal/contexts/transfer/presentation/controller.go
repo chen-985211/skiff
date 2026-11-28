@@ -58,6 +58,7 @@ func (v *View) submit() {
 	var files []application.Attachment
 	var videos []application.VideoSelection
 	fromVideo := fromPage && v.attachments.video
+	recoveryID := v.attachments.recovery.SubtitleTaskID
 	if fromVideo {
 		videos = v.attachments.selectedVideos()
 		if len(videos) == 0 {
@@ -76,7 +77,15 @@ func (v *View) submit() {
 		defer cancel()
 		var result application.BatchResult
 		var err error
-		if fromVideo {
+		if fromVideo && recoveryID != "" {
+			var subs []application.VideoSubtitle
+			for _, v := range videos {
+				if v.Subtitle != nil {
+					subs = append(subs, *v.Subtitle)
+				}
+			}
+			result, err = api.RecoverSubtitles(ctx, recoveryID, subs, dir, limit, network)
+		} else if fromVideo {
 			result, err = api.AddVideos(ctx, videos, dir, limit, network)
 		} else if fromPage {
 			result, err = api.AddAttachments(ctx, files, dir, limit, network)

@@ -10,6 +10,7 @@ import (
 
 type API interface {
 	FindVideos(context.Context, string, application.NetworkSettings) ([]application.PageVideo, error)
+	RecoverSubtitles(context.Context, string, []application.VideoSubtitle, string, int, application.NetworkSettings) (application.BatchResult, error)
 	AddVideos(context.Context, []application.VideoSelection, string, int, application.NetworkSettings) (application.BatchResult, error)
 	FindAttachments(context.Context, string, application.NetworkSettings) ([]application.Attachment, error)
 	AddAttachments(context.Context, []application.Attachment, string, int, application.NetworkSettings) (application.BatchResult, error)

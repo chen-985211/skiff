@@ -59,3 +59,20 @@ func TestRediscoveredDASHMatchesLegacyQueuedTracks(t *testing.T) {
 		t.Fatalf("legacy rendition and companion: %+v, %v", result, err)
 	}
 }
+
+func TestSubtitleRecoveryBindsToItsOwnCopyOfVideo(t *testing.T) {
+	dir := t.TempDir()
+	owner := domain.Record{ID: "original", PageMedia: true, URL: "https://example.test/file.m3u8", Status: domain.Complete, Directory: dir, Name: "Talk.mp4", OutputName: "Talk.mp4"}
+	other := owner
+	other.ID, other.Name, other.OutputName, other.Status = "second", "Talk.2.mp4", "Talk.2.mp4", domain.Paused
+	sub := domain.Record{ID: "failed", URL: "https://example.test/old.m3u8", Media: &domain.MediaPlan{WebVTT: true}, SubtitleFor: owner.URL, PageMedia: true, Name: "Talk.en.vtt", Directory: dir, Status: domain.Failed, Failure: domain.SourceChanged}
+	repo := &fakeRepo{state: application.State{Tasks: []domain.Record{owner, sub, other}}}
+	f := &fakeEngine{}
+	svc := service(t, f, repo)
+	if _, err := svc.RecoverSubtitles(t.Context(), sub.ID, []application.VideoSubtitle{{URL: "https://example.test/fresh.vtt", Language: "en", Extension: "vtt"}}, dir, 0, application.NetworkSettings{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.enqueued[len(f.enqueued)-1].OutputName; got != "Talk.en.vtt" {
+		t.Fatalf("attached recovery to another active copy: %s", got)
+	}
+}

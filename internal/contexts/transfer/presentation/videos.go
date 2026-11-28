@@ -18,11 +18,39 @@ type videoRow struct {
 }
 
 func (a *attachmentDraft) setVideos(items []application.PageVideo) {
+	if a.recovery.SubtitleTaskID != "" {
+		var available, matches []application.PageVideo
+		foundOwner := false
+		for _, item := range items {
+			ownsTrack := slices.ContainsFunc(item.Formats, func(f application.VideoFormat) bool { return f.URL == a.recovery.SubtitleFor })
+			foundOwner = foundOwner || ownsTrack
+			if len(item.Subtitles) == 0 {
+				continue
+			}
+			available = append(available, item)
+			if ownsTrack {
+				matches = append(matches, item)
+			}
+		}
+		items = available
+		if foundOwner {
+			items = matches
+		}
+	}
 	a.videos = make([]videoRow, len(items))
 	a.selected = make([]bool, len(items))
 	for i, item := range items {
 		a.videos[i] = videoRow{item: item, subtitle: -1}
 		a.selected[i] = item.Target || len(items) == 1
+		if a.recovery.SubtitleTaskID != "" {
+			sub := slices.IndexFunc(item.Subtitles, func(s application.VideoSubtitle) bool { return s.URL == a.recovery.SubtitleURL })
+			if sub < 0 {
+				sub = slices.IndexFunc(item.Subtitles, func(s application.VideoSubtitle) bool {
+					return strings.EqualFold(s.Language, a.recovery.SubtitleLanguage)
+				})
+			}
+			a.videos[i].subtitle = max(0, sub)
+		}
 		if item.Poster != nil {
 			a.videos[i].poster = ui.NewBitmap(item.Poster)
 		}
@@ -68,14 +96,22 @@ const (
 func (v *View) videoPreview(c *ui.Context, p palette) {
 	a := &v.attachments
 	if len(a.videos) == 0 {
-		ui.Text(c, tr(c, "video.empty")).Transition(pageFade).FillWidth().FontSize(13).TextColor(p.muted)
+		key := "video.empty"
+		if a.recovery.SubtitleTaskID != "" {
+			key = "video.noCaptionsFound"
+		}
+		ui.Text(c, tr(c, key)).Transition(pageFade).FillWidth().FontSize(13).TextColor(p.muted)
 		return
 	}
 	gutter := float32(0)
 	if len(a.videos) > 2 {
 		gutter = settingsScrollGutter
 	}
-	ui.Scroll(c.Key("video-list")).Height(float32(min(2, len(a.videos)) * videoRowHeight)).FillWidth().Label(tr(c, "video.list")).ScrollbarStyle(settingsScrollbar(c, p)).Children(func() {
+	listLabel := "video.list"
+	if a.recovery.SubtitleTaskID != "" {
+		listLabel = "video.subtitles"
+	}
+	ui.Scroll(c.Key("video-list")).Height(float32(min(2, len(a.videos)) * videoRowHeight)).FillWidth().Label(tr(c, listLabel)).ScrollbarStyle(settingsScrollbar(c, p)).Children(func() {
 		ui.Column(c).FillWidth().Padding(0, gutter, 0, 0).Children(func() {
 			for i := range a.videos {
 				v.videoResult(c.Key(i), p, &a.videos[i], &a.selected[i])
@@ -114,33 +150,37 @@ func (v *View) videoResult(c *ui.Context, p palette, row *videoRow, selected *bo
 
 func (v *View) videoOptions(c *ui.Context, p palette, row *videoRow) {
 	item := row.item
-	formatLabel := "video.format"
-	for _, f := range item.Formats {
-		if f.Height > 0 {
-			formatLabel = "video.quality"
-			break
-		}
-	}
-	// Reserve the same columns for every video, including localized audio-only and subtitle choices.
-	formatWidth := max(86, groupedDropdownWidth(c, tr(c, "video.audio"), false))
-	dropdownControl(c.Key("quality"), p, tr(c, formatLabel), qualityText(c, item.Formats[row.format]), v.Busy, groupedSelect, func(m *ui.Menu) {
-		for j, f := range item.Formats {
-			if m.Item(qualityText(c, f)).Checked(j == row.format).Chosen() {
-				row.format = j
+	recovering := v.attachments.recovery.SubtitleTaskID != ""
+	if !recovering {
+		formatLabel := "video.format"
+		for _, f := range item.Formats {
+			if f.Height > 0 {
+				formatLabel = "video.quality"
+				break
 			}
 		}
-	}).Width(formatWidth).MinWidth(0)
-	if len(item.Subtitles) == 0 {
-		return
+		// Reserve the same columns for every video, including localized audio-only and subtitle choices.
+		formatWidth := max(86, groupedDropdownWidth(c, tr(c, "video.audio"), false))
+		dropdownControl(c.Key("quality"), p, tr(c, formatLabel), qualityText(c, item.Formats[row.format]), v.Busy, groupedSelect, func(m *ui.Menu) {
+			for j, f := range item.Formats {
+				if m.Item(qualityText(c, f)).Checked(j == row.format).Chosen() {
+					row.format = j
+				}
+			}
+		}).Width(formatWidth).MinWidth(0)
+		if len(item.Subtitles) == 0 {
+			return
+		}
+		ui.Box(c).Size(1, 16).Shrink(0).Background(p.muted.Alpha(.22)).IgnoreInput(true).AccessHidden(true)
+
 	}
-	ui.Box(c).Size(1, 16).Shrink(0).Background(p.muted.Alpha(.22)).IgnoreInput(true).AccessHidden(true)
 	off := tr(c, "video.noSubtitle")
 	caption := off
 	if row.subtitle >= 0 {
 		caption = item.Subtitles[row.subtitle].Label
 	}
 	dropdownControl(c.Key("subtitles"), p, tr(c, "video.subtitles"), caption, v.Busy, groupedSelect, func(m *ui.Menu) {
-		if m.Item(off).Checked(row.subtitle < 0).Chosen() {
+		if !recovering && m.Item(off).Checked(row.subtitle < 0).Chosen() {
 			row.subtitle = -1
 		}
 		for j, sub := range item.Subtitles {
@@ -164,7 +204,7 @@ func (v *View) reopenVideo(t application.TaskDTO) {
 	v.savedDraft = &previous
 	v.composeDraft = composeDraft{
 		URLs: t.VideoRecovery.Page, Directory: t.Directory, taskNetwork: t.VideoRecovery.Network,
-		attachments: attachmentDraft{lookup: previous.attachments.lookup}, bt: torrentDraft{generation: previous.bt.generation},
+		attachments: attachmentDraft{lookup: previous.attachments.lookup, recovery: t.VideoRecovery}, bt: torrentDraft{generation: previous.bt.generation},
 	}
 	if t.VideoRecovery.Connections > 0 {
 		v.connectionLimit = strconv.Itoa(t.VideoRecovery.Connections)

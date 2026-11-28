@@ -1,0 +1,148 @@
+package application
+
+import (
+	"context"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"skiff/internal/contexts/transfer/domain"
+)
+
+// VideoRecovery keeps discovery tied to the failed output and its original settings.
+type VideoRecovery struct {
+	Page                                                       string
+	Network                                                    NetworkSettings
+	Connections                                                int
+	SubtitleTaskID, SubtitleFor, SubtitleURL, SubtitleLanguage string
+	subtitleStem                                               string
+}
+
+func stemOf(name string) string { return strings.TrimSuffix(name, filepath.Ext(name)) }
+
+func discoveryPage(r domain.Record) string {
+	if r.Media != nil {
+		if r.Media.SourcePage != "" {
+			return r.Media.SourcePage
+		}
+		if len(r.Media.Manifests) > 0 && r.Media.Manifests[0].Resource != "" {
+			return r.Media.Manifests[0].Resource
+		}
+	}
+	return r.URL
+}
+
+// Caller holds s.mu. The reserved name distinguishes repeated downloads of the same movie.
+func (s *Service) subtitleOwner(r domain.Record, stem string) domain.Record {
+	var latest domain.Record
+	for _, task := range slices.Backward(s.tasks) {
+		owner := task.Record()
+		if !owner.PageMedia || owner.SubtitleFor != "" || owner.Media != nil && owner.Media.WebVTT || owner.Directory != r.Directory || owner.RemovalPending {
+			continue
+		}
+		if r.SubtitleFor != "" && owner.URL != r.SubtitleFor {
+			continue
+		}
+		if stem == stemOf(owner.OutputName) || stem == stemOf(owner.Name) {
+			return owner
+		}
+		if latest.ID == "" && r.SubtitleFor != "" {
+			latest = owner
+		}
+	}
+	return latest
+}
+
+func (s *Service) videoRecovery(t domain.Task) VideoRecovery {
+	r := t.Record()
+	if r.RemovalPending || r.Status != domain.Failed || r.Media == nil || !t.ResumeBlocked() {
+		return VideoRecovery{}
+	}
+	recovery := VideoRecovery{Page: discoveryPage(r), Network: r.Network, Connections: r.RequestedConnections}
+	if !r.Media.WebVTT {
+		return recovery
+	}
+	name := r.OutputName
+	if name == "" {
+		name = r.Name
+	}
+	track := stemOf(name)
+	recovery.SubtitleTaskID = r.ID
+	recovery.SubtitleURL = r.URL
+	recovery.SubtitleLanguage = strings.TrimPrefix(filepath.Ext(track), ".")
+	recovery.SubtitleFor = r.SubtitleFor
+	recovery.subtitleStem = stemOf(track)
+	owner := s.subtitleOwner(r, recovery.subtitleStem)
+	if owner.ID != "" {
+		recovery.SubtitleFor = owner.URL
+		if r.Media.SourcePage == "" {
+			recovery.Page = discoveryPage(owner)
+		}
+		name := owner.Name
+		if owner.Status == domain.Complete && owner.Path != "" {
+			name = filepath.Base(owner.Path)
+		}
+		if validOutputName(name) {
+			recovery.subtitleStem = stemOf(name)
+		}
+	}
+	if recovery.SubtitleFor == "" {
+		recovery.SubtitleFor = r.URL
+	}
+	if !validOutputName(recovery.subtitleStem) {
+		recovery.subtitleStem = "video"
+	}
+	return recovery
+}
+
+func (sub VideoSubtitle) input(stem, owner string) (downloadInput, error) {
+	if !IsAttachmentPageURL(sub.URL) || !mediaSuffix.MatchString(sub.Language) || !mediaSuffix.MatchString(sub.Extension) {
+		return downloadInput{}, ErrVideoSource
+	}
+	return downloadInput{url: strings.TrimSpace(sub.URL), name: stem + "." + sub.Language + "." + sub.Extension, stem: stem, group: owner, subtitleFor: owner, plan: sub.Plan}, nil
+}
+
+func (s *Service) RecoverSubtitles(ctx context.Context, id string, selected []VideoSubtitle, dir string, limit int, network NetworkSettings) (BatchResult, error) {
+	if len(selected) == 0 {
+		return BatchResult{}, ErrLinksRequired
+	}
+	if id == "" {
+		return BatchResult{}, ErrCommandUnavailable
+	}
+	var inputs []downloadInput
+	var result BatchResult
+	for _, sub := range selected {
+		input, err := sub.input("", "")
+		if err != nil {
+			return BatchResult{}, err
+		}
+		if len(inputs) == 100 {
+			result.Deferred++
+			result.Remaining = append(result.Remaining, sub.URL)
+			continue
+		}
+		inputs = append(inputs, input)
+	}
+	return s.queueDownloads(ctx, inputs, result, dir, AddOptions{subtitleTaskID: id, Network: network, ConnectionLimit: limit})
+}
+
+// Bind the submitted tracks under the queue lock, after source inspection.
+func (s *Service) bindRecoveredSubtitles(id string, inputs []downloadInput) error {
+	for _, task := range s.tasks {
+		if task.Record().ID != id {
+			continue
+		}
+		recovery := s.videoRecovery(task)
+		if recovery.SubtitleTaskID == "" {
+			break
+		}
+		for i := range inputs {
+			in := &inputs[i]
+			in.name = recovery.subtitleStem + in.name
+			in.stem = recovery.subtitleStem
+			in.group, in.subtitleFor = recovery.SubtitleFor, recovery.SubtitleFor
+		}
+		return nil
+	}
+	return ErrCommandUnavailable
+}

@@ -7,6 +7,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
+	"skiff/internal/contexts/transfer/domain"
+	"skiff/internal/contexts/transfer/infrastructure/aria2"
+	"skiff/internal/contexts/transfer/infrastructure/persistence"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -111,5 +115,59 @@ func TestLongSegmentedSubtitleKeepsMakingProgress(t *testing.T) {
 	b, err := os.ReadFile(row.Path)
 	if row.Status != "complete" || err != nil || strings.Count(string(b), "WEBVTT") != 1 || strings.Count(string(b), ".vtt\n") != 5 {
 		t.Fatalf("long caption result: %s, %q, %v", row.Status, b, err)
+	}
+}
+
+func TestLegacySubtitleRecoveryDownloadsOnlyFreshCaptions(t *testing.T) {
+	t.Parallel()
+	var movieRequests atomic.Int32
+	mux := http.NewServeMux()
+	mux.HandleFunc("/master.m3u8", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "#EXTM3U\n#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"s\",LANGUAGE=\"en\",NAME=\"English\",URI=\"new.m3u8\"\n#EXT-X-STREAM-INF:BANDWIDTH=100,SUBTITLES=\"s\"\n720.m3u8\n")
+	})
+	mux.HandleFunc("/720.m3u8", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "#EXTM3U\n#EXTINF:1,\n720.ts\n#EXT-X-ENDLIST\n")
+	})
+	mux.HandleFunc("/720.ts", func(w http.ResponseWriter, r *http.Request) { movieRequests.Add(1); w.WriteHeader(404) })
+	mux.HandleFunc("/new.m3u8", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "#EXTM3U\n#EXTINF:1,\nnew.vtt\n#EXT-X-ENDLIST\n")
+	})
+	mux.HandleFunc("/new.vtt", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nFresh captions\n")
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	_, client, state := downloadServiceWithClient(t)
+	dir := t.TempDir()
+	owner := domain.Record{ID: "0000000000000010", URL: srv.URL + "/720.m3u8", PageMedia: true, Status: domain.Complete, Directory: dir, OutputName: "Talk.mp4", Name: "Talk.1.mp4", Path: filepath.Join(dir, "Talk.1.mp4"), Media: &domain.MediaPlan{Manifests: []domain.MediaManifest{{SourceVersion: domain.SourceVersion{Resource: srv.URL + "/master.m3u8"}}}}}
+	failed := domain.Record{ID: "0000000000000011", URL: srv.URL + "/old.m3u8", SubtitleFor: owner.URL, PageMedia: true, Directory: dir, OutputName: "Talk.en.vtt", Name: "Talk.en.vtt", Status: domain.Failed, Failure: domain.SourceChanged, Media: &domain.MediaPlan{WebVTT: true}}
+	if err := os.WriteFile(owner.Path, []byte("completed movie"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	repo := persistence.Repository{Path: filepath.Join(state, "old-queue.json")}
+	if err := repo.Save(t.Context(), application.State{Version: 1, Tasks: []domain.Record{owner, failed}}); err != nil {
+		t.Fatal(err)
+	}
+	const newID = "0000000000000012"
+	s := application.New(client, repo, dir, func() string { return newID }, application.WithVideoReader(aria2.ReadVideos))
+	if err := s.Open(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	recovery := s.Snapshot().Tasks[1].VideoRecovery
+	vs, err := s.FindVideos(t.Context(), recovery.Page, recovery.Network)
+	if err != nil || len(vs) != 1 || len(vs[0].Subtitles) != 1 {
+		t.Fatal(vs, err)
+	}
+	if got, err := s.RecoverSubtitles(t.Context(), failed.ID, vs[0].Subtitles, dir, 0, recovery.Network); err != nil || got.Added != 1 {
+		t.Fatal(got, err)
+	}
+	end := awaitTask(t, s, newID, func(v application.TaskDTO) bool { return v.Status == "complete" || v.Status == "error" })
+	data, err := os.ReadFile(end.Path)
+	if err != nil || filepath.Base(end.Path) != "Talk.1.en.vtt" || !strings.Contains(string(data), "Fresh captions") {
+		t.Fatal(end, err)
+	}
+	movie, err := os.ReadFile(owner.Path)
+	if err != nil || string(movie) != "completed movie" || movieRequests.Load() != 0 || len(s.Snapshot().Tasks) != 3 {
+		t.Fatal("companion changed", string(movie), movieRequests.Load(), err)
 	}
 }

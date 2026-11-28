@@ -142,10 +142,11 @@ func (s *Service) AddVideos(ctx context.Context, selected []VideoSelection, dire
 		base := videoStem(video.Title)
 		inputs = append(inputs, downloadInput{url: f.URL, name: base + "." + f.Extension, stem: base, group: f.URL, plan: f.Plan})
 		if t := video.Subtitle; t != nil {
-			if !IsAttachmentPageURL(t.URL) || !mediaSuffix.MatchString(t.Language) || !mediaSuffix.MatchString(t.Extension) {
-				return BatchResult{}, ErrVideoSource
+			input, err := t.input(base, f.URL)
+			if err != nil {
+				return BatchResult{}, err
 			}
-			inputs = append(inputs, downloadInput{url: strings.TrimSpace(t.URL), name: base + "." + t.Language + "." + t.Extension, stem: base, group: f.URL, subtitleFor: f.URL, plan: t.Plan})
+			inputs = append(inputs, input)
 		}
 	}
 	result, err := s.queueDownloads(ctx, inputs, BatchResult{}, directory, AddOptions{Network: network, ConnectionLimit: limit})
@@ -159,30 +160,4 @@ func MediaExtension(address string) string {
 		return ""
 	}
 	return strings.ToLower(strings.TrimPrefix(path.Ext(u.Path), "."))
-}
-
-// VideoRecovery reopens discovery using the failed task's source and settings.
-type VideoRecovery struct {
-	Page        string
-	Network     NetworkSettings
-	Connections int
-}
-
-func videoRecovery(t domain.Task) VideoRecovery {
-	r := t.Record()
-	if r.RemovalPending || r.Status != domain.Failed || r.Media == nil || !t.ResumeBlocked() {
-		return VideoRecovery{}
-	}
-	page := r.Media.SourcePage
-	if page == "" {
-		switch {
-		case r.Media.WebVTT && r.SubtitleFor != "":
-			page = r.SubtitleFor
-		case len(r.Media.Manifests) > 0 && r.Media.Manifests[0].Resource != "":
-			page = r.Media.Manifests[0].Resource
-		default:
-			page = r.URL
-		}
-	}
-	return VideoRecovery{Page: page, Network: r.Network, Connections: r.RequestedConnections}
 }

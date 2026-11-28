@@ -129,6 +129,9 @@ var taskFailureMessages = map[string]string{
 }
 
 func taskFailureText(locale string, task application.TaskDTO) string {
+	if task.VideoRecovery.SubtitleTaskID != "" {
+		return i18n.Text(locale, "video.captionRecoveryReason")
+	}
 	if task.VideoRecovery.Page != "" {
 		if task.Failure == application.FailureSourceChanged {
 			return i18n.Text(locale, "video.sourceChanged")
