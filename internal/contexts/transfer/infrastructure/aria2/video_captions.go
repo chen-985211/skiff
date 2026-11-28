@@ -106,7 +106,7 @@ func (t *captionTrack) offset(header string) (int64, bool) {
 			return 0, false
 		}
 		if !t.mapped {
-			t.origin = ticks
+			t.origin = ticks - local*90
 			t.mapped = true
 		}
 		delta := ticks - t.origin
