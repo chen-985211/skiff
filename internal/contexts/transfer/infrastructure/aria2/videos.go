@@ -222,7 +222,10 @@ func ReadVideos(ctx context.Context, source string, network application.NetworkS
 
 func htmlVideos(doc *html.Node, base, source *url.URL) []videoEntry {
 	var out []videoEntry
-	var ogTitle, ogPoster, ogURL string
+	var ogTitle, ogPoster string
+	var ogURLs []string
+	var placeholder videoEntry
+	var placeholders int
 	for n := range doc.Descendants() {
 		switch n.DataAtom {
 		case atom.Meta:
@@ -233,7 +236,9 @@ func htmlVideos(doc *html.Node, base, source *url.URL) []videoEntry {
 			case "og:image":
 				ogPoster = mediaURL(base, val)
 			case "og:video", "og:video:url", "og:video:secure_url":
-				ogURL = mediaURL(base, val)
+				if u := mediaURL(base, val); u != "" && len(ogURLs) < 100 && !slices.Contains(ogURLs, u) {
+					ogURLs = append(ogURLs, u)
+				}
 			}
 		case atom.Video:
 			if len(out) >= 100 {
@@ -275,7 +280,12 @@ func htmlVideos(doc *html.Node, base, source *url.URL) []videoEntry {
 					v.Subtitles = append(v.Subtitles, application.VideoSubtitle{URL: address, Language: lang, Label: label, Extension: ext})
 				}
 			}
-			out = append(out, v)
+			if slices.ContainsFunc(v.sources, func(s videoSource) bool { return s.address != "" }) {
+				out = append(out, v)
+			} else {
+				placeholder = v
+				placeholders++
+			}
 		}
 	}
 	var details []videoEntry
@@ -287,33 +297,29 @@ func htmlVideos(doc *html.Node, base, source *url.URL) []videoEntry {
 			}
 		}
 	}
-	if len(out) == 0 {
-		out = details
-	} else {
-		byURL := map[string]videoEntry{}
-		for _, d := range details {
-			byURL[d.sources[0].address] = d
-		}
-		for i := range out {
-			v := &out[i]
-			for _, s := range v.sources {
-				if d, ok := byURL[s.address]; ok {
-					if v.Title == "" {
-						v.Title = d.Title
-					}
-					if v.poster == "" {
-						v.poster = d.poster
-					}
-					if v.Duration == 0 {
-						v.Duration = d.Duration
-					}
-					break
-				}
-			}
+	for _, u := range ogURLs {
+		details = append(details, videoEntry{sources: []videoSource{{address: u}}})
+	}
+	hasPlayerSource := len(out) > 0
+	byURL := make(map[string]int)
+	for i, v := range out {
+		for _, src := range v.sources {
+			byURL[src.address] = i
 		}
 	}
-	if len(out) == 0 && ogURL != "" {
-		out = append(out, videoEntry{sources: []videoSource{{address: ogURL}}})
+	for _, d := range details {
+		u := d.sources[0].address
+		if i, found := byURL[u]; found {
+			out[i].fillMetadata(d)
+		} else if len(out) < 100 {
+			byURL[u] = len(out)
+			out = append(out, d)
+		}
+	}
+	if placeholders == 1 && !hasPlayerSource && len(out) == 1 {
+		out[0].fillMetadata(placeholder)
+		out[0].Target = out[0].Target || placeholder.Target
+		out[0].Subtitles = append(out[0].Subtitles, placeholder.Subtitles...)
 	}
 	pos := 0
 	if strings.HasSuffix(path.Dir(source.Path), "/video") {
@@ -344,6 +350,18 @@ func htmlVideos(doc *html.Node, base, source *url.URL) []videoEntry {
 	}
 	return out
 }
+func (v *videoEntry) fillMetadata(d videoEntry) {
+	if v.Title == "" {
+		v.Title = d.Title
+	}
+	if v.poster == "" {
+		v.poster = d.poster
+	}
+	if v.Duration == 0 {
+		v.Duration = d.Duration
+	}
+}
+
 func linkedVideos(item any, base *url.URL, out *[]videoEntry) {
 	if len(*out) >= 100 {
 		return

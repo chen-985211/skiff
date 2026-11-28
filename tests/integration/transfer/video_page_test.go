@@ -62,3 +62,30 @@ func TestDASHKeepsFractionalPeriodWhenCountingSegments(t *testing.T) {
 		}
 	}
 }
+
+func TestVideoMetadataSurvivesPlayerPlaceholders(t *testing.T) {
+	for _, tc := range []struct {
+		name, html string
+		want       []string
+	}{
+		{"empty player", `<video></video><script type="application/ld+json">{"@type":"VideoObject","contentUrl":"a.mp4"}</script>`, []string{"a.mp4"}},
+		{"Open Graph fallback", `<video src="blob:stream"></video><meta property="og:video" content="b.mp4">`, []string{"b.mp4"}},
+		{"deduplicated sources", `<video src="a.mp4"></video><script type="application/ld+json">[{"@type":"VideoObject","contentUrl":"a.mp4"},{"@type":"VideoObject","contentUrl":"b.mp4"},{"@type":"VideoObject","contentUrl":"b.mp4"}]</script><meta property="og:video" content="b.mp4">`, []string{"a.mp4", "b.mp4"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				fmt.Fprint(w, "<html>"+tc.html+"</html>")
+			}))
+			defer srv.Close()
+			items, err := aria2.ReadVideos(t.Context(), srv.URL, application.NetworkSettings{})
+			if err != nil || len(items) != len(tc.want) {
+				t.Fatalf("videos = %v, want %v (%v)", items, tc.want, err)
+			}
+			for i, name := range tc.want {
+				if len(items[i].Formats) != 1 || items[i].Formats[0].URL != srv.URL+"/"+name {
+					t.Fatalf("video %d = %+v", i, items[i])
+				}
+			}
+		})
+	}
+}
