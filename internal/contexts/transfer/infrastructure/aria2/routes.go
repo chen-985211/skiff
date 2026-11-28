@@ -19,18 +19,23 @@ import (
 // aria2 applies custom headers to every redirect. For requests with private
 // fields, resolve redirects here and stream the final response back to aria2.
 // Ordinary downloads go directly through the engine.
+type downloadRoute struct {
+	spec   application.TransferSpec
+	pieces *mediaPieces
+}
+
 type downloadRoutes struct {
 	mu       sync.Mutex
 	server   *http.Server
 	base     string
 	byID     map[string]string
-	byToken  map[string]application.TransferSpec
+	byToken  map[string]downloadRoute
 	failures map[string]application.ErrorCode
 }
 
 const redirectLimitQuery = "redirect-limit"
 
-func (g *downloadRoutes) register(s application.TransferSpec) (string, error) {
+func (g *downloadRoutes) register(s application.TransferSpec, pieces *mediaPieces) (string, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.server == nil {
@@ -42,14 +47,14 @@ func (g *downloadRoutes) register(s application.TransferSpec) (string, error) {
 		g.server = &http.Server{Handler: http.HandlerFunc(g.serve), ReadHeaderTimeout: 5 * time.Second}
 		g.byID = make(map[string]string)
 		g.failures = make(map[string]application.ErrorCode)
-		g.byToken = make(map[string]application.TransferSpec)
+		g.byToken = make(map[string]downloadRoute)
 		go g.server.Serve(l)
 	}
 	delete(g.failures, g.byID[s.ID])
 	delete(g.byToken, g.byID[s.ID])
 	token := rand.Text()
 	g.byID[s.ID] = token
-	g.byToken[token] = s
+	g.byToken[token] = downloadRoute{s, pieces}
 	return g.base + "/_skiff_transfer/" + token, nil
 }
 func (g *downloadRoutes) remove(id string) {
@@ -101,14 +106,21 @@ func sourceClient(s application.TransferSpec) *http.Client {
 func (g *downloadRoutes) serve(w http.ResponseWriter, r *http.Request) {
 	token := strings.TrimPrefix(r.URL.Path, "/_skiff_transfer/")
 	g.mu.Lock()
-	s, ok := g.byToken[token]
+	route, ok := g.byToken[token]
+	s := route.spec
 	g.mu.Unlock()
 	if !ok || r.Method != "GET" && r.Method != "HEAD" {
 		http.NotFound(w, r)
 		return
 	}
 	if s.Media != nil {
-		if err := serveMedia(w, r, s); err != nil {
+		var err error
+		if s.Media.WebVTT {
+			err = serveWebVTT(w, r, s)
+		} else {
+			err = route.pieces.serve(w, r, s)
+		}
+		if err != nil {
 			if code := application.CodeOf(err); code != application.ErrUnexpected && r.Context().Err() == nil {
 				g.mu.Lock()
 				if g.byID[s.ID] == token {

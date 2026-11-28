@@ -100,7 +100,11 @@ func TestVideoMissingSegmentShowsFileError(t *testing.T) {
 	mux.HandleFunc("/video.m3u8", func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, "#EXTM3U\n#EXTINF:2,\nstart.ts\n#EXTINF:2,\nremoved.ts\n#EXT-X-ENDLIST\n")
 	})
-	mux.HandleFunc("/start.ts", func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "first segment") })
+	var firstGets atomic.Int32
+	mux.HandleFunc("/start.ts", func(w http.ResponseWriter, r *http.Request) {
+		firstGets.Add(1)
+		fmt.Fprint(w, "first segment")
+	})
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
 	svc := downloadService(t)
@@ -115,6 +119,13 @@ func TestVideoMissingSegmentShowsFileError(t *testing.T) {
 	row := awaitTask(t, svc, svc.Snapshot().Tasks[0].ID, func(t application.TaskDTO) bool { return t.Status == "error" })
 	if row.Failure != string(application.ErrDownloadNotFound) {
 		t.Fatalf("missing segment reported as %q", row.Failure)
+	}
+	if err := svc.Execute(t.Context(), row.ID, application.Retry); err != nil {
+		t.Fatal(err)
+	}
+	awaitTask(t, svc, row.ID, func(t application.TaskDTO) bool { return t.Status == "error" })
+	if got := firstGets.Load(); got != 1 {
+		t.Errorf("retry fetched a completed first segment again: %d requests", got)
 	}
 }
 

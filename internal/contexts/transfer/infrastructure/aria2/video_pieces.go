@@ -1,0 +1,159 @@
+package aria2
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sync"
+	"sync/atomic"
+
+	"skiff/internal/contexts/transfer/application"
+)
+
+// Completed files are immutable checkpoints. A cancelled or truncated response
+// leaves only its temporary file, never an entry that a retry can mistake for a piece.
+type mediaPieces struct {
+	dir   string
+	mu    sync.Mutex
+	bytes atomic.Int64
+}
+
+func (p *mediaPieces) path(track, part int) string {
+	return filepath.Join(p.dir, fmt.Sprintf("%d-%d", track, part))
+}
+
+func (p *mediaPieces) next(ctx context.Context, tracks [][]string) (string, int64, error) {
+	var size int64
+	for i, track := range tracks {
+		for k, address := range track {
+			if err := ctx.Err(); err != nil {
+				return "", size, err
+			}
+			stat, err := os.Stat(p.path(i, k))
+			if errors.Is(err, os.ErrNotExist) {
+				return address, size, nil
+			}
+			if err != nil {
+				return "", size, downloadDirectoryError(err)
+			}
+			size += stat.Size()
+		}
+	}
+	return "", size, nil
+}
+
+type mediaProgressWriter struct {
+	out   io.Writer
+	total *atomic.Int64
+}
+
+func (w mediaProgressWriter) Write(b []byte) (int, error) {
+	n, err := w.out.Write(b)
+	w.total.Add(int64(n))
+	return n, err
+}
+
+func (p *mediaPieces) serve(w http.ResponseWriter, r *http.Request, s application.TransferSpec) error {
+	w.Header().Set("Content-Type", "application/octet-stream")
+	if r.Method == http.MethodHead {
+		return nil
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	client := sourceClient(s)
+	var size int64
+	for i, track := range s.Media.Tracks {
+		for k, address := range track {
+			if err := r.Context().Err(); err != nil {
+				return err
+			}
+			name := p.path(i, k)
+			stat, err := os.Stat(name)
+			if err == nil {
+				size += stat.Size()
+				continue
+			}
+			if !errors.Is(err, os.ErrNotExist) {
+				return downloadDirectoryError(err)
+			}
+			p.bytes.Store(size)
+			n, err := p.fetch(r.Context(), client, address, name, w)
+			if err != nil {
+				p.bytes.Store(size)
+				return err
+			}
+			size += n
+		}
+	}
+	p.bytes.Store(size)
+	// Even when every piece is cached, finish aria2's private stream normally.
+	_, err := w.Write([]byte{0})
+	return err
+}
+
+func (p *mediaPieces) fetch(ctx context.Context, client *http.Client, address, name string, w io.Writer) (int64, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
+	if err != nil {
+		return 0, application.ErrVideoSource
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	defer resp.Body.Close()
+	switch resp.StatusCode {
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return 0, application.ErrDownloadAuthorization
+	case http.StatusNotFound, http.StatusGone:
+		return 0, application.ErrDownloadNotFound
+	case http.StatusOK:
+	default:
+		return 0, application.ErrVideoSource
+	}
+	f, err := os.CreateTemp(p.dir, ".part-*")
+	if err != nil {
+		return 0, downloadDirectoryError(err)
+	}
+	defer os.Remove(f.Name())
+	n, err := io.Copy(mediaProgressWriter{io.MultiWriter(w, f), &p.bytes}, resp.Body)
+	if err == nil {
+		err = f.Sync()
+	}
+	closeErr := f.Close()
+	if err != nil {
+		var disk *os.PathError
+		if errors.As(err, &disk) {
+			return 0, downloadDirectoryError(err)
+		}
+		return 0, err
+	}
+	if closeErr != nil {
+		return 0, downloadDirectoryError(closeErr)
+	}
+	if err = os.Rename(f.Name(), name); err != nil {
+		return 0, downloadDirectoryError(err)
+	}
+	return n, nil
+}
+
+func (p *mediaPieces) copyTrack(ctx context.Context, dst io.Writer, track, count int) error {
+	for k := 0; k < count; k++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		f, err := os.Open(p.path(track, k))
+		if err != nil {
+			return err
+		}
+		_, err = io.Copy(dst, f)
+		f.Close()
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}

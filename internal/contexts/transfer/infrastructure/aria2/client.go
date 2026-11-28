@@ -70,7 +70,7 @@ func (c *Client) Enqueue(ctx context.Context, s application.TransferSpec) error 
 	}
 	if s.Media != nil || needsLocalRoute(s) {
 		var err error
-		source, err = c.routes.register(s)
+		source, err = c.routes.register(s, nil)
 		if err != nil {
 			return err
 		}

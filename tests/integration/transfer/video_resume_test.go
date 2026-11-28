@@ -1,0 +1,88 @@
+//go:build integration
+
+package transfer_test
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"skiff/internal/contexts/transfer/application"
+)
+
+func TestSegmentedVideoResumesAtInterruptedSegment(t *testing.T) {
+	dir := t.TempDir()
+	mediaTool(t, "ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=128x96:rate=8", "-t", "3", "-c:v", "libx264", "-g", "8", "-sc_threshold", "0", "-f", "hls", "-hls_time", "1", filepath.Join(dir, "film.m3u8"))
+	for _, mode := range []string{"pause", "offline"} {
+		t.Run(mode, func(t *testing.T) {
+			var firstGets atomic.Int32
+			var online atomic.Bool
+			var once sync.Once
+			second := make(chan struct{})
+			files := http.FileServer(http.Dir(dir))
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/film0.ts":
+					if r.Method == http.MethodGet {
+						firstGets.Add(1)
+					}
+				case "/film1.ts":
+					once.Do(func() { close(second) })
+					if !online.Load() {
+						if mode == "pause" {
+							<-r.Context().Done()
+							return
+						}
+						panic(http.ErrAbortHandler)
+					}
+				}
+				files.ServeHTTP(w, r)
+			}))
+			defer server.Close()
+			s := downloadService(t)
+			vs, err := s.FindVideos(t.Context(), server.URL+"/film.m3u8", application.NetworkSettings{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = s.AddVideos(t.Context(), []application.VideoSelection{{Title: "Film", Format: vs[0].Formats[0]}}, s.Snapshot().Directory, 0, application.NetworkSettings{}); err != nil {
+				t.Fatal(err)
+			}
+			id := s.Snapshot().Tasks[0].ID
+			select {
+			case <-second:
+			case <-time.After(8 * time.Second):
+				t.Fatal("second segment not requested")
+			}
+			if mode == "pause" {
+				awaitTask(t, s, id, func(v application.TaskDTO) bool { return v.Status == "active" })
+				if err := s.Execute(t.Context(), id, application.Pause); err != nil {
+					t.Fatal(err)
+				}
+				awaitTask(t, s, id, func(v application.TaskDTO) bool { return v.Status == "paused" })
+				online.Store(true)
+				if err := s.Execute(t.Context(), id, application.Resume); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				awaitTask(t, s, id, func(v application.TaskDTO) bool { return v.Status == "waiting_network" })
+				online.Store(true)
+			}
+			task := awaitTask(t, s, id, func(v application.TaskDTO) bool { return v.Status == "complete" || v.Status == "error" })
+			if task.Status != "complete" {
+				t.Fatal(task)
+			}
+			if n := firstGets.Load(); n != 1 {
+				t.Errorf("completed first segment fetched %d times", n)
+			}
+			frames := mediaTool(t, "ffprobe", "-v", "error", "-count_frames", "-select_streams", "v:0", "-show_entries", "stream=nb_read_frames", "-of", "csv=p=0", task.Path)
+			if strings.TrimSpace(frames) != "24" {
+				t.Errorf("resumed file has %q frames, want 24", frames)
+			}
+		})
+	}
+}

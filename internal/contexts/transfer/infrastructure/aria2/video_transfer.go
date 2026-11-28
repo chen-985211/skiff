@@ -8,24 +8,23 @@ import (
 	"fmt"
 	"io"
 	"mime/multipart"
-	"net/http"
-	"net/textproto"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"skiff/internal/contexts/transfer/infrastructure/persistence"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 
 	"skiff/internal/contexts/transfer/application"
+	"skiff/internal/contexts/transfer/infrastructure/persistence"
 )
 
 type mediaJob struct {
 	outMicros atomic.Int64
 	spec      application.TransferSpec
 	dir       string
+	pieces    *mediaPieces
 	paused    bool
 	cancel    context.CancelFunc
 	done      chan struct{}
@@ -79,9 +78,17 @@ func (c *Client) enqueueMedia(ctx context.Context, s application.TransferSpec) e
 	published, _ := os.ReadFile(filepath.Join(cache, "output"))
 	if name := string(published); filepath.IsLocal(name) && filepath.Base(name) == name {
 		j.result = mediaComplete(s.ID, filepath.Join(s.Directory, name))
-	} else if _, err := os.Stat(filepath.Join(cache, "ready")); errors.Is(err, os.ErrNotExist) {
-		// Only this task owns the spool. An incomplete, unseekable stream restarts from its beginning.
-		source, err := c.routes.register(s)
+	} else if ready, err := os.Stat(filepath.Join(cache, "ready")); errors.Is(err, os.ErrNotExist) {
+		j.pieces = &mediaPieces{dir: filepath.Join(cache, "pieces")}
+		if err := os.MkdirAll(j.pieces.dir, 0700); err != nil {
+			return downloadDirectoryError(err)
+		}
+		_, size, err := j.pieces.next(ctx, s.Media.Tracks)
+		if err != nil {
+			return err
+		}
+		j.pieces.bytes.Store(size)
+		source, err := c.routes.register(s, j.pieces)
 		if err != nil {
 			return err
 		}
@@ -92,6 +99,8 @@ func (c *Client) enqueueMedia(ctx context.Context, s application.TransferSpec) e
 		}
 	} else if err != nil {
 		return downloadDirectoryError(err)
+	} else if ready.Size() == 0 {
+		j.pieces = &mediaPieces{dir: filepath.Join(cache, "pieces")}
 	}
 	c.media.mu.Lock()
 	if c.media.jobs == nil {
@@ -154,10 +163,17 @@ func (g *mediaJobs) observe(all []application.Observation) []application.Observa
 		ready := filepath.Join(j.dir, "ready")
 		if o.Status == "complete" && j.result == nil && j.done == nil {
 			if _, e := os.Stat(ready); errors.Is(e, os.ErrNotExist) {
-				if e = os.Rename(filepath.Join(j.dir, "incoming"), ready); e != nil {
+				// Older versions stored a multipart body in ready. New transfers
+				// have independently committed pieces and need only a completion marker.
+				if e = os.WriteFile(ready, nil, 0600); e != nil {
 					j.result = &application.Observation{ID: id, Status: "error", Failure: string(application.ErrVideoMerge)}
+				} else {
+					_ = os.Remove(filepath.Join(j.dir, "incoming"))
 				}
 			}
+		}
+		if j.pieces != nil && !o.Merging && o.Status != "complete" {
+			o.Completed = j.pieces.bytes.Load()
 		}
 		o.Name = j.spec.OutputName
 		o.Path = ""
@@ -204,6 +220,7 @@ func (g *mediaJobs) finish(ctx context.Context, j *mediaJob) {
 	if err == nil {
 		j.result = mediaComplete(j.spec.ID, filename)
 		_ = os.Remove(filepath.Join(j.dir, "ready"))
+		_ = os.RemoveAll(filepath.Join(j.dir, "pieces"))
 		_ = os.Remove(filepath.Join(j.dir, "incoming.aria2"))
 	} else if ctx.Err() == nil {
 		j.result = &application.Observation{ID: j.spec.ID, Name: j.spec.OutputName, Status: "error", Failure: string(application.CodeOf(err))}
@@ -220,50 +237,6 @@ func (g *mediaJobs) fail(id string, code application.ErrorCode) {
 	if j := g.jobs[id]; j != nil {
 		j.result = &application.Observation{ID: id, Name: j.spec.OutputName, Status: "error", Failure: string(code)}
 	}
-}
-func serveMedia(w http.ResponseWriter, r *http.Request, s application.TransferSpec) error {
-	if s.Media.WebVTT {
-		return serveWebVTT(w, r, s)
-	}
-	w.Header().Set("Content-Type", "application/octet-stream")
-	if r.Method == http.MethodHead {
-		return nil
-	}
-	mw := multipart.NewWriter(w)
-	_ = mw.SetBoundary("skiff-" + s.ID)
-	client := sourceClient(s)
-	for _, track := range s.Media.Tracks {
-		part, err := mw.CreatePart(textproto.MIMEHeader{"Content-Type": {"application/octet-stream"}})
-		if err != nil {
-			return err
-		}
-		for _, addr := range track {
-			req, err := http.NewRequestWithContext(r.Context(), "GET", addr, nil)
-			if err != nil {
-				return application.ErrVideoSource
-			}
-			resp, err := client.Do(req)
-			if err != nil {
-				return err
-			}
-			if resp.StatusCode != http.StatusOK {
-				resp.Body.Close()
-				switch resp.StatusCode {
-				case 401, 403:
-					return application.ErrDownloadAuthorization
-				case 404, 410:
-					return application.ErrDownloadNotFound
-				}
-				return application.ErrVideoSource
-			}
-			_, err = io.Copy(part, resp.Body)
-			resp.Body.Close()
-			if err != nil {
-				return err
-			}
-		}
-	}
-	return mw.Close()
 }
 func mergeMedia(ctx context.Context, j *mediaJob) (string, error) {
 	tool := os.Getenv("SKIFF_FFMPEG_BINARY")
@@ -301,16 +274,20 @@ func mergeMedia(ctx context.Context, j *mediaJob) (string, error) {
 		if ctx.Err() != nil {
 			return "", ctx.Err()
 		}
-		part, e := mr.NextPart()
-		if e != nil {
-			return "", application.ErrVideoMerge
-		}
 		name := filepath.Join(scratch, strconv.Itoa(i))
 		f, e := os.Create(name)
 		if e != nil {
 			return "", downloadDirectoryError(e)
 		}
-		_, e = io.Copy(f, part)
+		if j.pieces != nil {
+			e = j.pieces.copyTrack(ctx, f, i, len(j.spec.Media.Tracks[i]))
+		} else {
+			var part *multipart.Part
+			part, e = mr.NextPart()
+			if e == nil {
+				_, e = io.Copy(f, part)
+			}
+		}
 		closeErr := f.Close()
 		if e != nil || closeErr != nil {
 			return "", application.ErrVideoMerge
@@ -318,8 +295,10 @@ func mergeMedia(ctx context.Context, j *mediaJob) (string, error) {
 		// Accept only self-contained media. Playlists inside a downloaded segment must not resolve local paths or make network requests.
 		args = append(args, "-protocol_whitelist", "file", "-format_whitelist", "mov,mpegts,aac,mp3,matroska,webm,ogg", "-i", name)
 	}
-	if _, e := mr.NextPart(); e != io.EOF {
-		return "", application.ErrVideoMerge
+	if j.pieces == nil {
+		if _, e := mr.NextPart(); e != io.EOF {
+			return "", application.ErrVideoMerge
+		}
 	}
 	if len(j.spec.Media.Tracks) == 2 {
 		args = append(args, "-map", "0:v:0", "-map", "1:a:0")
