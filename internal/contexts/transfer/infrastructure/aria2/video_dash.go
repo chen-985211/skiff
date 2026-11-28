@@ -27,7 +27,7 @@ type dashTemplate struct {
 	Scale    int64       `xml:"timescale,attr"`
 	Duration int64       `xml:"duration,attr"`
 	Start    *int64      `xml:"startNumber,attr"`
-	Offset   int64       `xml:"presentationTimeOffset,attr"`
+	Offset   *int64      `xml:"presentationTimeOffset,attr"`
 	Timeline []dashPoint `xml:"SegmentTimeline>S"`
 }
 type dashList struct {
@@ -102,7 +102,7 @@ func dashEndTick(duration time.Duration, scale, offset int64) (int64, bool) {
 	return int64(ticks) + offset, true
 }
 
-func dashParts(base *url.URL, set dashSet, rep dashRep, duration time.Duration) []string {
+func dashParts(base *url.URL, period dashPeriod, set dashSet, rep dashRep, duration time.Duration) []string {
 	if base == nil {
 		return nil
 	}
@@ -131,10 +131,10 @@ func dashParts(base *url.URL, set dashSet, rep dashRep, duration time.Duration) 
 		return parts
 	}
 	var tmpl dashTemplate
-	if set.Template != nil {
-		tmpl = *set.Template
-	}
-	if t := rep.Template; t != nil {
+	for _, t := range []*dashTemplate{period.Template, set.Template, rep.Template} {
+		if t == nil {
+			continue
+		}
 		if t.Media != "" {
 			tmpl.Media = t.Media
 		}
@@ -150,7 +150,7 @@ func dashParts(base *url.URL, set dashSet, rep dashRep, duration time.Duration) 
 		if t.Duration != 0 {
 			tmpl.Duration = t.Duration
 		}
-		if t.Offset != 0 {
+		if t.Offset != nil {
 			tmpl.Offset = t.Offset
 		}
 		if t.Timeline != nil {
@@ -164,6 +164,10 @@ func dashParts(base *url.URL, set dashSet, rep dashRep, duration time.Duration) 
 		return nil
 	}
 	scale := max(int64(1), tmpl.Scale)
+	var offset int64
+	if tmpl.Offset != nil {
+		offset = *tmpl.Offset
+	}
 	number := int64(1)
 	if tmpl.Start != nil {
 		number = *tmpl.Start
@@ -218,7 +222,7 @@ func dashParts(base *url.URL, set dashSet, rep dashRep, duration time.Duration) 
 				end = *points[i+1].T
 			} else {
 				var ok bool
-				if end, ok = dashEndTick(duration, scale, tmpl.Offset); !ok {
+				if end, ok = dashEndTick(duration, scale, offset); !ok {
 					return nil
 				}
 			}
@@ -297,7 +301,7 @@ func (m mediaPage) dash(ctx context.Context, address string) ([]application.Vide
 			if kind == "" {
 				kind, _, _ = strings.Cut(mime, "/")
 			}
-			parts := dashParts(u, set, r, dur)
+			parts := dashParts(u, p, set, r, dur)
 			if len(parts) == 0 {
 				continue
 			}

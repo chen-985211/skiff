@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"skiff/internal/contexts/transfer/application"
 	"skiff/internal/contexts/transfer/infrastructure/aria2"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -132,5 +133,34 @@ func TestSlowPostersDoNotConsumeVideoDiscovery(t *testing.T) {
 	vs, err := aria2.ReadVideos(ctx, srv.URL+"/page", application.NetworkSettings{})
 	if err != nil || len(vs) != 44 || vs[43].Formats[0].URL != srv.URL+"/v43.mp4" {
 		t.Fatalf("playable entries %d, %v", len(vs), err)
+	}
+}
+
+func TestDASHInheritsPeriodTemplate(t *testing.T) {
+	for _, tc := range []struct {
+		name, set, rep string
+		want           []string
+	}{
+		{"period", "", "", []string{"/init-v", "/segment-4", "/segment-5"}},
+		{"explicit zero offset", "<SegmentTemplate presentationTimeOffset='4000'/>", "<SegmentTemplate presentationTimeOffset='0'/>", []string{"/init-v", "/segment-4", "/segment-5"}},
+		{"nested overrides", "<SegmentTemplate startNumber='9' initialization='set-init'/>", "<SegmentTemplate media='r-$Number$' startNumber='0'/>", []string{"/set-init", "/r-0", "/r-1"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				fmt.Fprintf(w, "<MPD><Period duration='PT4S'><SegmentTemplate timescale='1000' duration='2000' startNumber='4' initialization='init-$RepresentationID$' media='segment-$Number$'/><AdaptationSet contentType='video'>%s<Representation id='v'>%s</Representation></AdaptationSet></Period></MPD>", tc.set, tc.rep)
+			}))
+			defer srv.Close()
+			items, err := aria2.ReadVideos(t.Context(), srv.URL+"/clip.mpd", application.NetworkSettings{})
+			if err != nil || len(items) != 1 || len(items[0].Formats) != 1 {
+				t.Fatalf("discovery: %v, %v", items, err)
+			}
+			want := make([]string, len(tc.want))
+			for i, path := range tc.want {
+				want[i] = srv.URL + path
+			}
+			if got := items[0].Formats[0].Plan.Tracks[0]; !slices.Equal(got, want) {
+				t.Fatalf("segments = %v, want %v", got, want)
+			}
+		})
 	}
 }
