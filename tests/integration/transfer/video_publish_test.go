@@ -199,52 +199,63 @@ func TestMediaPublicationWaitsForDestinationDirectorySync(t *testing.T) {
 }
 
 func TestCompletedMediaInputRequiresReadableReadyMarker(t *testing.T) {
-	t.Parallel()
-	svc, _, state := downloadServiceWithClient(t)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, "WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nCaption\n")
-	}))
-	defer srv.Close()
-	plan := &application.MediaPlan{Tracks: [][]string{{srv.URL + "/piece.vtt"}}, WebVTT: true}
-	selection := application.VideoSelection{Title: "Clip", Format: application.VideoFormat{URL: srv.URL + "/track.m3u8", Extension: "vtt", Plan: plan}}
-	if _, err := svc.AddVideos(t.Context(), []application.VideoSelection{selection}, svc.Snapshot().Directory, 0, application.NetworkSettings{}); err != nil {
-		t.Fatal(err)
-	}
-	id := svc.Snapshot().Tasks[0].ID
-	rpc := testAria2RPC(t, state)
-	for deadline := time.Now().Add(8 * time.Second); ; {
-		var raw struct{ Status string }
-		rpc("tellStatus", &raw, id, []string{"status"})
-		if raw.Status == "complete" {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("private input did not finish", raw.Status)
-		}
-		time.Sleep(25 * time.Millisecond)
-	}
-	cache := filepath.Join(state, "media", id)
-	if err := os.Rename(cache, cache+".saved"); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(cache, nil, 0600); err != nil {
-		t.Fatal(err)
-	}
-	row := awaitTask(t, svc, id, func(v application.TaskDTO) bool { return v.Status == "error" || v.Status == "complete" })
-	if row.Status != "error" || row.Failure != string(application.ErrDirectoryUnavailable) {
-		t.Fatalf("unpublished media reported %s / %s", row.Status, row.Failure)
-	}
-	if err := os.Remove(cache); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Rename(cache+".saved", cache); err != nil {
-		t.Fatal(err)
-	}
-	if err := svc.Execute(t.Context(), id, application.Retry); err != nil {
-		t.Fatal(err)
-	}
-	end := awaitTask(t, svc, id, func(v application.TaskDTO) bool { return v.Status == "error" || v.Status == "complete" })
-	if data, err := os.ReadFile(end.Path); end.Status != "complete" || err != nil || !strings.Contains(string(data), "Caption") {
-		t.Fatal(end, err)
+	for _, fault := range []string{"inaccessible", "missing"} {
+		t.Run(fault, func(t *testing.T) {
+			t.Parallel()
+			svc, _, state := downloadServiceWithClient(t)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				fmt.Fprint(w, "WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nCaption\n")
+			}))
+			defer srv.Close()
+			plan := &application.MediaPlan{Tracks: [][]string{{srv.URL + "/piece.vtt"}}, WebVTT: true}
+			selection := application.VideoSelection{Title: "Clip", Format: application.VideoFormat{URL: srv.URL + "/track.m3u8", Extension: "vtt", Plan: plan}}
+			if _, err := svc.AddVideos(t.Context(), []application.VideoSelection{selection}, svc.Snapshot().Directory, 0, application.NetworkSettings{}); err != nil {
+				t.Fatal(err)
+			}
+			id := svc.Snapshot().Tasks[0].ID
+			rpc := testAria2RPC(t, state)
+			for deadline := time.Now().Add(8 * time.Second); ; {
+				var raw struct{ Status string }
+				rpc("tellStatus", &raw, id, []string{"status"})
+				if raw.Status == "complete" {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("private input did not finish", raw.Status)
+				}
+				time.Sleep(25 * time.Millisecond)
+			}
+			cache := filepath.Join(state, "media", id)
+			if err := os.Rename(cache, cache+".saved"); err != nil {
+				t.Fatal(err)
+			}
+			if fault == "inaccessible" {
+				if err := os.WriteFile(cache, nil, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := svc.Refresh(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			row := svc.Snapshot().Tasks[0]
+			if row.Status != "error" || row.Failure != string(application.ErrDirectoryUnavailable) {
+				t.Fatalf("unpublished media reported %s / %s", row.Status, row.Failure)
+			}
+			if fault == "inaccessible" {
+				if err := os.Remove(cache); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.Rename(cache+".saved", cache); err != nil {
+				t.Fatal(err)
+			}
+			if err := svc.Execute(t.Context(), id, application.Retry); err != nil {
+				t.Fatal(err)
+			}
+			end := awaitTask(t, svc, id, func(v application.TaskDTO) bool { return v.Status == "error" || v.Status == "complete" })
+			if data, err := os.ReadFile(end.Path); end.Status != "complete" || err != nil || !strings.Contains(string(data), "Caption") {
+				t.Fatal(end, err)
+			}
+		})
 	}
 }

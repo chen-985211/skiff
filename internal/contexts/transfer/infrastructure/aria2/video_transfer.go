@@ -343,20 +343,14 @@ func (g *mediaJobs) observe(all []application.Observation) []application.Observa
 		}
 		ready := false
 		if !j.checking && j.result == nil {
-			marker := filepath.Join(j.dir, "ready")
-			_, err := os.Stat(marker)
-			if o.Status == "complete" {
-				// aria2 completed the private input. Only publication completes the public task.
+			inputComplete := o.Status == "complete"
+			if inputComplete {
+				// Only publication completes the public task.
 				o.Status = "active"
-				if errors.Is(err, os.ErrNotExist) && j.done == nil {
-					err = os.WriteFile(marker, nil, 0600)
-					if err == nil {
-						_ = os.Remove(filepath.Join(j.dir, "incoming"))
-					}
-				}
 			}
-			ready = err == nil
-			if !ready && !errors.Is(err, os.ErrNotExist) {
+			var err error
+			ready, err = mediaInputReady(j.dir, inputComplete && j.done == nil)
+			if err != nil {
 				j.result = &application.Observation{ID: id, Name: j.spec.OutputName, Status: "error", Failure: string(application.CodeOf(downloadDirectoryError(err))), Error: err.Error()}
 			}
 		}
@@ -401,6 +395,23 @@ func (g *mediaJobs) observe(all []application.Observation) []application.Observa
 	}
 	return all
 }
+func mediaInputReady(dir string, completed bool) (bool, error) {
+	marker := filepath.Join(dir, "ready")
+	if _, err := os.Stat(marker); err == nil {
+		return true, nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return false, err
+	}
+	if !completed {
+		return false, nil
+	}
+	if err := os.WriteFile(marker, nil, 0600); err != nil {
+		return false, err
+	}
+	_ = os.Remove(filepath.Join(dir, "incoming"))
+	return true, nil
+}
+
 func mediaComplete(id, filename string) *application.Observation {
 	result := &application.Observation{ID: id, Status: "complete", Name: filepath.Base(filename), Path: filename}
 	stat, err := os.Lstat(filename)
