@@ -178,3 +178,36 @@ func TestVideoSubtitleUsesMatchingAvailableName(t *testing.T) {
 		}
 	}
 }
+
+func TestVideosSharingSubtitlesKeepSeparateFiles(t *testing.T) {
+	svc := downloadService(t)
+	dir := svc.Snapshot().Directory
+	if err := os.WriteFile(filepath.Join(dir, "Intro.mp4"), []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, r.URL.Path)
+	}))
+	defer srv.Close()
+	subtitle := &application.VideoSubtitle{URL: srv.URL + "/shared.vtt", Language: "en", Extension: "vtt"}
+	selected := []application.VideoSelection{
+		{Title: "Intro", Format: application.VideoFormat{URL: srv.URL + "/one", Extension: "mp4"}, Subtitle: subtitle},
+		{Title: "Talk", Format: application.VideoFormat{URL: srv.URL + "/two", Extension: "mp4"}, Subtitle: subtitle},
+	}
+	first, err := svc.AddVideos(t.Context(), selected, dir, 0, application.NetworkSettings{})
+	if err != nil || first.Added != 4 || first.Duplicates != 0 {
+		t.Fatalf("expected two video/subtitle pairs: %+v, %v", first, err)
+	}
+	repeat, err := svc.AddVideos(t.Context(), selected, dir, 0, application.NetworkSettings{})
+	if err != nil || repeat.Added != 0 || repeat.Duplicates != 4 {
+		t.Fatalf("repeated selection enqueued again: %+v, %v", repeat, err)
+	}
+	for _, row := range svc.Snapshot().Tasks {
+		awaitTask(t, svc, row.ID, func(v application.TaskDTO) bool { return v.Status == "complete" })
+	}
+	for name, want := range map[string]string{"Intro.mp4": "keep", "Intro.1.mp4": "/one", "Intro.1.en.vtt": "/shared.vtt", "Talk.mp4": "/two", "Talk.en.vtt": "/shared.vtt"} {
+		if got, err := os.ReadFile(filepath.Join(dir, name)); err != nil || string(got) != want {
+			t.Errorf("file %s: got %q, want %q, %v", name, got, want, err)
+		}
+	}
+}

@@ -9,4 +9,8 @@ type MediaPlan struct {
 	WebVTT    bool
 }
 
-func (t *Task) SetMedia(plan *MediaPlan) { t.record.PageMedia = true; t.record.Media = plan }
+func (t *Task) SetMedia(plan *MediaPlan, subtitleFor string) {
+	t.record.PageMedia = true
+	t.record.Media = plan
+	t.record.SubtitleFor = subtitleFor
+}

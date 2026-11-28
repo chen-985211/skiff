@@ -78,18 +78,41 @@ func videoStem(title string) string {
 	return stem
 }
 
-type mediaOutput struct {
-	Stem, Group string
-	Plan        *MediaPlan
+func (in *downloadInput) matchQueuedVideo(owners []domain.Record) {
+	for _, owner := range owners {
+		if owner.PageMedia && owner.SubtitleFor == "" && owner.OutputName != "" {
+			stem := strings.TrimSuffix(owner.OutputName, path.Ext(owner.OutputName))
+			in.name = stem + strings.TrimPrefix(in.name, in.stem)
+			in.stem = stem
+			return
+		}
+	}
+}
+
+func (in downloadInput) duplicate(queued []domain.Record) bool {
+	if in.subtitleFor == "" {
+		return len(queued) > 0
+	}
+	suffix := strings.TrimPrefix(in.name, in.stem)
+	for _, r := range queued {
+		// Older sidecars have only their reserved disk name to identify the pair.
+		if r.SubtitleFor == in.subtitleFor && strings.HasSuffix(r.OutputName, suffix) ||
+			r.SubtitleFor == "" && r.OutputName == in.name {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Service) AddVideos(ctx context.Context, selected []VideoSelection, directory string, limit int, network NetworkSettings) (BatchResult, error) {
-	var links []string
-	names := map[string]string{}
-	outputs := map[string]mediaOutput{}
+	if len(selected) == 0 {
+		return BatchResult{}, ErrLinksRequired
+	}
+	var inputs []downloadInput
 	var deferred []string
 	for _, video := range selected {
 		f := video.Format
+		f.URL = strings.TrimSpace(f.URL)
 		if !IsAttachmentPageURL(f.URL) || !mediaSuffix.MatchString(f.Extension) {
 			return BatchResult{}, ErrVideoSource
 		}
@@ -97,24 +120,20 @@ func (s *Service) AddVideos(ctx context.Context, selected []VideoSelection, dire
 		if video.Subtitle != nil {
 			needed++
 		}
-		if len(links)+needed > 100 {
+		if len(inputs)+needed > 100 {
 			deferred = append(deferred, f.URL)
 			continue
 		}
 		base := videoStem(video.Title)
-		links = append(links, f.URL)
-		names[f.URL] = base + "." + f.Extension
-		outputs[f.URL] = mediaOutput{Stem: base, Group: f.URL, Plan: f.Plan}
+		inputs = append(inputs, downloadInput{url: f.URL, name: base + "." + f.Extension, stem: base, group: f.URL, plan: f.Plan})
 		if t := video.Subtitle; t != nil {
 			if !IsAttachmentPageURL(t.URL) || !mediaSuffix.MatchString(t.Language) || !mediaSuffix.MatchString(t.Extension) {
 				return BatchResult{}, ErrVideoSource
 			}
-			outputs[t.URL] = mediaOutput{Stem: base, Group: f.URL, Plan: t.Plan}
-			links = append(links, t.URL)
-			names[t.URL] = base + "." + t.Language + "." + t.Extension
+			inputs = append(inputs, downloadInput{url: strings.TrimSpace(t.URL), name: base + "." + t.Language + "." + t.Extension, stem: base, group: f.URL, subtitleFor: f.URL, plan: t.Plan})
 		}
 	}
-	result, err := s.addWithNames(ctx, strings.Join(links, "\n"), directory, AddOptions{Network: network, ConnectionLimit: limit, media: outputs}, names)
+	result, err := s.queueDownloads(ctx, inputs, BatchResult{}, directory, AddOptions{Network: network, ConnectionLimit: limit})
 	result.Deferred += len(deferred)
 	result.Remaining = append(result.Remaining, deferred...)
 	return result, err

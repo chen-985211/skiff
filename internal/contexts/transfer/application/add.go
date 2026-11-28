@@ -36,13 +36,20 @@ func (s *Service) AddBatchWithConnections(ctx context.Context, text, directory s
 }
 
 type AddOptions struct {
-	media           map[string]mediaOutput
 	browserID       string
 	Network         NetworkSettings `json:",omitzero"`
 	Mirrors         string
 	Headers         string
 	OutputName      string
 	ConnectionLimit int
+}
+
+// Each selected output keeps its name and media plan even when several
+// videos reference the same subtitle URL.
+type downloadInput struct {
+	url, name                string
+	stem, group, subtitleFor string
+	plan                     *MediaPlan
 }
 
 func (s *Service) AddWithOptions(ctx context.Context, text, directory string, opts AddOptions) (BatchResult, error) {
@@ -61,30 +68,38 @@ func (s *Service) addWithNames(ctx context.Context, text, directory string, opts
 		text = request.URL
 		opts.Headers = strings.TrimSpace(request.Headers + "\n" + opts.Headers)
 	}
-	limit := opts.ConnectionLimit
-	if limit < 0 || limit > MaxConnectionLimit {
-		return BatchResult{}, ErrConnectionLimit
-	}
 	batch, err := domain.ParseBatch(text)
 	if err != nil {
 		return BatchResult{}, err
 	}
+	result := BatchResult{Duplicates: batch.Duplicates, Invalid: batch.Invalid, Deferred: batch.Deferred, Remaining: batch.Remaining}
+	inputs := make([]downloadInput, len(batch.Sources))
+	for i, source := range batch.Sources {
+		inputs[i] = downloadInput{url: source, name: filenames[source]}
+	}
+	return s.queueDownloads(ctx, inputs, result, directory, opts)
+}
+
+func (s *Service) queueDownloads(ctx context.Context, inputs []downloadInput, result BatchResult, directory string, opts AddOptions) (BatchResult, error) {
+	limit := opts.ConnectionLimit
+	if limit < 0 || limit > MaxConnectionLimit {
+		return BatchResult{}, ErrConnectionLimit
+	}
 	name := strings.TrimSpace(opts.OutputName)
-	if name != "" && (len(batch.Sources) != 1 || len(batch.Remaining) > 0 || !validOutputName(name)) {
+	if name != "" && (len(inputs) != 1 || len(result.Remaining) > 0 || !validOutputName(name)) {
 		return BatchResult{}, ErrInvalidOutputName
 	}
 	directory = filepath.Clean(strings.TrimSpace(directory))
 	if !filepath.IsAbs(directory) {
 		return BatchResult{}, ErrInvalidDirectory
 	}
-	result := BatchResult{Duplicates: batch.Duplicates, Invalid: batch.Invalid, Deferred: batch.Deferred, Remaining: batch.Remaining}
-	if len(batch.Sources) == 0 {
+	if len(inputs) == 0 {
 		return result, nil
 	}
-	if opts.Mirrors != "" && (len(batch.Sources) != 1 || len(batch.Remaining) > 0 || strings.HasPrefix(batch.Sources[0], "ftp://")) {
+	if opts.Mirrors != "" && (len(inputs) != 1 || len(result.Remaining) > 0 || strings.HasPrefix(inputs[0].url, "ftp://")) {
 		return BatchResult{}, ErrSingleMirrorTask
 	}
-	mirrors, err := normalizeMirrors(opts.Mirrors, batch.Sources[0])
+	mirrors, err := normalizeMirrors(opts.Mirrors, inputs[0].url)
 	if err != nil {
 		return BatchResult{}, err
 	}
@@ -99,18 +114,18 @@ func (s *Service) addWithNames(ctx context.Context, text, directory string, opts
 	if err := network.Validate(); err != nil {
 		return BatchResult{}, err
 	}
-	requests := make([]TransferSpec, len(batch.Sources))
+	requests := make([]TransferSpec, len(inputs))
 	origin := ""
-	for i, source := range batch.Sources {
+	for i, input := range inputs {
 		if headers != "" {
-			u, _ := url.Parse(source)
+			u, _ := url.Parse(input.url)
 			current := strings.ToLower(u.Scheme + "://" + u.Host)
 			if u.Scheme == "ftp" || origin != "" && current != origin {
 				return BatchResult{}, ErrMixedHeaderOrigins
 			}
 			origin = current
 		}
-		requests[i] = TransferSpec{Media: opts.media[source].Plan, Network: network, URL: source, Headers: headers, Disk: disk}
+		requests[i] = TransferSpec{Media: input.plan, Network: network, URL: input.url, Headers: headers, Disk: disk}
 	}
 	sources := s.inspectBatch(ctx, requests, limit != 1)
 	if err := ctx.Err(); err != nil {
@@ -119,48 +134,50 @@ func (s *Service) addWithNames(ctx context.Context, text, directory string, opts
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if opts.browserID != "" {
-		if result, found, err := s.browserReplay(ctx, opts.browserID, batch.Sources[0], directory); found {
+		if result, found, err := s.browserReplay(ctx, opts.browserID, inputs[0].url, directory); found {
 			return result, err
 		}
 	}
-	pending := make(map[string]bool)
+	pending := make(map[string][]domain.Record)
 	for _, task := range s.tasks {
 		r := task.Record()
 		if queuedInDirectory(r.Status, r.Directory, directory) {
-			pending[r.URL] = true
+			pending[r.URL] = append(pending[r.URL], r)
 		}
 	}
 	oldTasks, oldDir := slices.Clone(s.tasks), s.directory
 	var candidates []OutputCandidate
-	for i, source := range batch.Sources {
-		task := domain.NewTask("", source, directory)
-		if pending[task.Record().URL] {
+	for i, input := range inputs {
+		task := domain.NewTask("", input.url, directory)
+		input.matchQueuedVideo(pending[input.subtitleFor])
+		if input.duplicate(pending[task.Record().URL]) {
 			result.Duplicates++
 			continue
 		}
-		task = domain.NewTask(s.nextID(), source, directory)
-		if opts.media != nil {
-			task.SetMedia(opts.media[source].Plan)
+		task = domain.NewTask(s.nextID(), input.url, directory)
+		if input.group != "" {
+			task.SetMedia(input.plan, input.subtitleFor)
 		}
 		task.SetBrowserRequestID(opts.browserID)
 		task.SetMirrors(mirrors, sources[i].Digest)
 		task.SetNetwork(network)
 		task.SetDisk(disk)
 		task.SetHeaders(headers)
-		pending[task.Record().URL] = true
 		if name != "" {
 			task.SetOutputName(name)
-		} else if hint := filenames[source]; hint != "" {
-			task.SetOutputName(hint)
+		} else if input.name != "" {
+			task.SetOutputName(input.name)
 		}
-		name := task.Record().OutputName
+		r := task.Record()
+		pending[r.URL] = append(pending[r.URL], r)
+		name := r.OutputName
 		if name == "" {
 			name = sources[i].Filename
 		}
 		if name == "" {
 			name = task.Record().Name
 		}
-		candidates = append(candidates, OutputCandidate{ID: task.Record().ID, Name: name, Group: opts.media[source].Group, Stem: opts.media[source].Stem})
+		candidates = append(candidates, OutputCandidate{ID: r.ID, Name: name, Group: input.group, Stem: input.stem})
 		task.SetVersion(sources[i].SourceVersion)
 		task.PlanConnections(limit, sources[i].RangeBytes)
 		s.tasks = append(s.tasks, task)
@@ -169,7 +186,7 @@ func (s *Service) addWithNames(ctx context.Context, text, directory string, opts
 	if result.Added == 0 {
 		return result, nil
 	}
-	if opts.media != nil {
+	if inputs[0].group != "" {
 		for _, t := range oldTasks {
 			r := t.Record()
 			if queuedInDirectory(r.Status, r.Directory, directory) {

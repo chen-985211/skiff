@@ -72,6 +72,7 @@ type SeedPolicy struct {
 
 type Record struct {
 	PageMedia                     bool            `json:",omitempty"`
+	SubtitleFor                   string          `json:",omitempty"`
 	Media                         *MediaPlan      `json:",omitempty"`
 	BrowserDuplicateIDs           string          `json:",omitempty"`
 	BrowserRequestID              string          `json:",omitempty"`
