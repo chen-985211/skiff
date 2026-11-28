@@ -107,7 +107,8 @@ func TestForwardedDownloadKeepsRedirectFailureUntilRetry(t *testing.T) {
 	if err := svc.Execute(t.Context(), id, application.Retry); err != nil {
 		t.Fatal(err)
 	}
-	if task := awaitTask(t, svc, id, failed); task.Failure != application.FailureSourceUnavailable {
+	waiting := func(task application.TaskDTO) bool { return task.Status == "waiting_network" || task.Status == "error" }
+	if task := awaitTask(t, svc, id, waiting); task.Status != "waiting_network" || task.Failure != "" {
 		t.Errorf("retry reused the previous redirect failure: %q", task.Failure)
 	}
 }

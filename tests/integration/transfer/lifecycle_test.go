@@ -241,7 +241,7 @@ func TestRealHTTPFailureCanRetrySuccessfully(t *testing.T) {
 		{"/missing", string(application.ErrDownloadNotFound), http.StatusNotFound},
 		{"/forbidden", string(application.ErrDownloadAuthorization), http.StatusForbidden},
 		{"/gone", string(application.ErrDownloadNotFound), http.StatusGone},
-		{"/unavailable", application.FailureSourceUnavailable, http.StatusServiceUnavailable},
+		{"/unavailable", "", http.StatusServiceUnavailable},
 	}
 	var ready atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -262,15 +262,22 @@ func TestRealHTTPFailureCanRetrySuccessfully(t *testing.T) {
 			t.Fatal(err)
 		}
 		tasks := svc.Snapshot().Tasks
-		failed := awaitTask(t, svc, tasks[len(tasks)-1].ID, func(task application.TaskDTO) bool { return task.CanRetry })
+		id := tasks[len(tasks)-1].ID
+		if tc.status == http.StatusServiceUnavailable {
+			awaitTask(t, svc, id, func(task application.TaskDTO) bool { return task.Status == "waiting_network" })
+			continue
+		}
+		failed := awaitTask(t, svc, id, func(task application.TaskDTO) bool { return task.CanRetry })
 		if failed.Failure != tc.failure || failed.Error == "" {
 			t.Errorf("HTTP %d failure = %q, want %q with an explanation", tc.status, failed.Failure, tc.failure)
 		}
 	}
 	ready.Store(true)
 	for _, task := range svc.Snapshot().Tasks {
-		if err := svc.Execute(t.Context(), task.ID, application.Retry); err != nil {
-			t.Fatal(err)
+		if task.CanRetry {
+			if err := svc.Execute(t.Context(), task.ID, application.Retry); err != nil {
+				t.Fatal(err)
+			}
 		}
 		awaitTask(t, svc, task.ID, func(task application.TaskDTO) bool { return task.Status == "complete" })
 	}
