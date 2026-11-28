@@ -18,6 +18,8 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"skiff/internal/contexts/transfer/application"
+	"skiff/internal/contexts/transfer/domain"
+	"skiff/internal/contexts/transfer/infrastructure/persistence"
 	"skiff/internal/contexts/transfer/presentation"
 )
 
@@ -208,6 +210,45 @@ func TestVideosSharingSubtitlesKeepSeparateFiles(t *testing.T) {
 	for name, want := range map[string]string{"Intro.mp4": "keep", "Intro.1.mp4": "/one", "Intro.1.en.vtt": "/shared.vtt", "Talk.mp4": "/two", "Talk.en.vtt": "/shared.vtt"} {
 		if got, err := os.ReadFile(filepath.Join(dir, name)); err != nil || string(got) != want {
 			t.Errorf("file %s: got %q, want %q, %v", name, got, want, err)
+		}
+	}
+}
+
+func TestLegacySubtitleForSameTitleStaysWithOriginalVideo(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, r.URL.Path) }))
+	defer srv.Close()
+	_, client, state := downloadServiceWithClient(t)
+	dir := t.TempDir()
+	repo := persistence.Repository{Path: filepath.Join(state, "tasks.json")}
+	old := []domain.Record{
+		{ID: "0000000000000001", URL: srv.URL + "/first.mp4", OutputName: "Talk.mp4"},
+		{ID: "0000000000000002", URL: srv.URL + "/shared.vtt", OutputName: "Talk.en.vtt"},
+	}
+	for i := range old {
+		old[i].PageMedia, old[i].Directory, old[i].Status, old[i].Name = true, dir, domain.Paused, old[i].OutputName
+	}
+	if err := repo.Save(t.Context(), application.State{Version: 1, Tasks: old}); err != nil {
+		t.Fatal(err)
+	}
+	next := 2
+	svc := application.New(client, repo, dir, func() string { next++; return fmt.Sprintf("%016x", next) })
+	if err := svc.Open(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	item := application.VideoSelection{Title: "Talk", Format: application.VideoFormat{URL: srv.URL + "/second.mp4", Extension: "mp4"},
+		Subtitle: &application.VideoSubtitle{URL: srv.URL + "/shared.vtt", Language: "en", Extension: "vtt"}}
+	result, err := svc.AddVideos(t.Context(), []application.VideoSelection{item}, dir, 0, application.NetworkSettings{})
+	if err != nil || result.Added != 2 || result.Duplicates != 0 {
+		t.Fatalf("new video inherited an unrelated legacy sidecar: %+v, %v", result, err)
+	}
+	for _, row := range svc.Snapshot().Tasks {
+		if row.Status != "paused" {
+			awaitTask(t, svc, row.ID, func(v application.TaskDTO) bool { return v.Status == "complete" })
+		}
+	}
+	for name, want := range map[string]string{"Talk.1.mp4": "/second.mp4", "Talk.1.en.vtt": "/shared.vtt"} {
+		if got, err := os.ReadFile(filepath.Join(dir, name)); err != nil || string(got) != want {
+			t.Errorf("%s: %q, %v", name, got, err)
 		}
 	}
 }

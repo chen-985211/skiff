@@ -78,18 +78,13 @@ func videoStem(title string) string {
 	return stem
 }
 
-func (in *downloadInput) matchQueuedVideo(owners []domain.Record) {
-	for _, owner := range owners {
-		if owner.PageMedia && owner.SubtitleFor == "" && owner.OutputName != "" {
-			stem := strings.TrimSuffix(owner.OutputName, path.Ext(owner.OutputName))
-			in.name = stem + strings.TrimPrefix(in.name, in.stem)
-			in.stem = stem
-			return
-		}
-	}
+func (in *downloadInput) matchQueuedVideo(ownerName string) {
+	stem := strings.TrimSuffix(ownerName, path.Ext(ownerName))
+	in.name = stem + strings.TrimPrefix(in.name, in.stem)
+	in.stem = stem
 }
 
-func (in downloadInput) duplicate(queued []domain.Record) bool {
+func (in downloadInput) duplicate(queued []domain.Record, ownerAlreadyQueued bool) bool {
 	if in.subtitleFor == "" {
 		return len(queued) > 0
 	}
@@ -97,7 +92,7 @@ func (in downloadInput) duplicate(queued []domain.Record) bool {
 	for _, r := range queued {
 		// Older sidecars have only their reserved disk name to identify the pair.
 		if r.SubtitleFor == in.subtitleFor && strings.HasSuffix(r.OutputName, suffix) ||
-			r.SubtitleFor == "" && r.OutputName == in.name {
+			ownerAlreadyQueued && r.SubtitleFor == "" && r.OutputName == in.name {
 			return true
 		}
 	}

@@ -139,18 +139,25 @@ func (s *Service) queueDownloads(ctx context.Context, inputs []downloadInput, re
 		}
 	}
 	pending := make(map[string][]domain.Record)
+	queuedVideoNames := make(map[string]string)
 	for _, task := range s.tasks {
 		r := task.Record()
 		if queuedInDirectory(r.Status, r.Directory, directory) {
 			pending[r.URL] = append(pending[r.URL], r)
+			if r.PageMedia && r.SubtitleFor == "" && r.OutputName != "" {
+				queuedVideoNames[r.URL] = r.OutputName
+			}
 		}
 	}
 	oldTasks, oldDir := slices.Clone(s.tasks), s.directory
 	var candidates []OutputCandidate
 	for i, input := range inputs {
 		task := domain.NewTask("", input.url, directory)
-		input.matchQueuedVideo(pending[input.subtitleFor])
-		if input.duplicate(pending[task.Record().URL]) {
+		ownerName := queuedVideoNames[input.subtitleFor]
+		if ownerName != "" {
+			input.matchQueuedVideo(ownerName)
+		}
+		if input.duplicate(pending[task.Record().URL], ownerName != "") {
 			result.Duplicates++
 			continue
 		}
