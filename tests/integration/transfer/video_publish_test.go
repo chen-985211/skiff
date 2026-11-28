@@ -173,13 +173,18 @@ func TestMediaPublicationWaitsForDestinationDirectorySync(t *testing.T) {
 	if _, err := s.AddVideos(t.Context(), []application.VideoSelection{selection}, dest, 0, application.NetworkSettings{}); err != nil {
 		t.Fatal(err)
 	}
+	// Hold the subtitle response until its owner has published and chosen its final name.
+	rows := s.Snapshot().Tasks
+	terminal := func(o application.TaskDTO) bool { return o.Status == "error" || o.Status == "complete" }
+	if owner := awaitTask(t, s, rows[0].ID, terminal); owner.Status != "complete" {
+		t.Fatal(owner)
+	}
 	if err := os.Chmod(dest, 0300); err != nil {
 		t.Fatal(err)
 	}
 	defer os.Chmod(dest, 0700)
 	release()
-	id := s.Snapshot().Tasks[1].ID
-	terminal := func(o application.TaskDTO) bool { return o.Status == "error" || o.Status == "complete" }
+	id := rows[1].ID
 	row := awaitTask(t, s, id, terminal)
 	if row.Failure != string(application.ErrDirectoryUnavailable) {
 		t.Fatalf("published without directory sync: %+v", row)
