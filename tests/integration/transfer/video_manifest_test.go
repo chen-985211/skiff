@@ -3,6 +3,8 @@
 package transfer_test
 
 import (
+	"bytes"
+	"compress/gzip"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -215,18 +217,34 @@ func TestHLSStandaloneAudioVariant(t *testing.T) {
 
 func TestDamagedVideoSegmentReportsSourceError(t *testing.T) {
 	t.Parallel()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Encoding", "gzip")
-		fmt.Fprint(w, "invalid compressed segment")
-	}))
-	defer srv.Close()
-	svc := downloadService(t)
-	f := application.VideoFormat{URL: srv.URL + "/clip.m3u8", Extension: "mp4", Plan: &application.MediaPlan{Tracks: [][]string{{srv.URL + "/part.ts"}}}}
-	if _, err := svc.AddVideos(t.Context(), []application.VideoSelection{{Title: "Clip", Format: f}}, svc.Snapshot().Directory, 0, application.NetworkSettings{}); err != nil {
-		t.Fatal(err)
-	}
-	row := awaitTask(t, svc, svc.Snapshot().Tasks[0].ID, func(row application.TaskDTO) bool { return row.Status == "error" || row.Status == "waiting_network" })
-	if row.Failure != string(application.ErrVideoSource) || row.Status != "error" {
-		t.Fatalf("corrupt segment: %s %s", row.Status, row.Failure)
+	for _, mode := range []string{"invalid header", "missing trailer"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var data bytes.Buffer
+				writer := gzip.NewWriter(&data)
+				writer.Write([]byte("payload"))
+				writer.Close()
+				w.Header().Set("Content-Encoding", "gzip")
+				if mode == "invalid header" {
+					fmt.Fprint(w, "invalid gzip header")
+					return
+				}
+				raw := data.Bytes()[:data.Len()-8]
+				w.Header().Set("Content-Length", fmt.Sprint(len(raw)))
+				w.Write(raw)
+			}))
+			defer srv.Close()
+			svc := downloadService(t)
+			f := application.VideoFormat{URL: srv.URL + "/clip.m3u8", Extension: "mp4", Plan: &application.MediaPlan{Tracks: [][]string{{srv.URL + "/part.ts"}}}}
+			if _, err := svc.AddVideos(t.Context(), []application.VideoSelection{{Title: "Clip", Format: f}}, svc.Snapshot().Directory, 0, application.NetworkSettings{}); err != nil {
+				t.Fatal(err)
+			}
+			row := awaitTask(t, svc, svc.Snapshot().Tasks[0].ID, func(row application.TaskDTO) bool { return row.Status == "error" || row.Status == "waiting_network" })
+			if row.Failure != string(application.ErrVideoSource) || row.Status != "error" {
+				t.Fatalf("corrupt segment: %s %s", row.Status, row.Failure)
+			}
+
+		})
 	}
 }

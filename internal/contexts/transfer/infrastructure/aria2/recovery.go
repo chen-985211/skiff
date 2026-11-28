@@ -116,8 +116,9 @@ func retryAfter(value string) time.Time {
 }
 
 func connectionInterrupted(err error) bool {
+	var wire *wireBodyError
 	var op *net.OpError
 	var dns *net.DNSError
-	return errors.As(err, &op) || errors.As(err, &dns) || errors.Is(err, context.DeadlineExceeded) ||
+	return errors.As(err, &wire) || errors.As(err, &op) || errors.As(err, &dns) || errors.Is(err, context.DeadlineExceeded) ||
 		errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
 }

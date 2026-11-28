@@ -187,31 +187,22 @@ func (p *mediaPieces) verifyWhileConnected(w http.ResponseWriter, ctx context.Co
 	}
 }
 
-// Classify upstream body decoding separately from downstream pipe and disk writes.
-type mediaResponseBody struct {
-	io.ReadCloser
-	ctx context.Context
-}
-
-func (b mediaResponseBody) Read(dst []byte) (int, error) {
-	n, err := b.ReadCloser.Read(dst)
-	if err != nil && b.ctx.Err() == nil && !connectionInterrupted(err) {
-		err = application.Wrap(application.ErrVideoSource, err)
-	}
-	return n, err
-}
-
 func openMediaSource(ctx context.Context, client *http.Client, address string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
 		return nil, application.ErrVideoSource
 	}
+	// Request gzip explicitly so the transport exposes wire errors before decoding.
+	req.Header.Set("Accept-Encoding", "gzip")
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
 	}
 	if resp.StatusCode == http.StatusOK {
-		resp.Body = mediaResponseBody{resp.Body, ctx}
+		if err := decodeMediaBody(ctx, resp); err != nil {
+			resp.Body.Close()
+			return nil, err
+		}
 		return resp, nil
 	}
 	resp.Body.Close()
