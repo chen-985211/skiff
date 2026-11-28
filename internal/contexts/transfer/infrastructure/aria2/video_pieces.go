@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"skiff/internal/contexts/transfer/application"
 )
@@ -116,7 +117,7 @@ func (p *mediaPieces) serve(w http.ResponseWriter, r *http.Request, s applicatio
 				return downloadDirectoryError(err)
 			}
 			if reused && !checked {
-				if err := p.verifyResume(r.Context(), client, s.Media, i, k); err != nil {
+				if err := p.verifyWhileConnected(w, r.Context(), client, s.Media, i, k); err != nil {
 					return err
 				}
 				checked = true
@@ -134,6 +135,34 @@ func (p *mediaPieces) serve(w http.ResponseWriter, r *http.Request, s applicatio
 	// Even when every piece is cached, finish aria2's private stream normally.
 	_, err := w.Write([]byte{0})
 	return err
+}
+
+// aria2's idle timeout also applies to loopback streams. While validating
+// cached pieces, pulse only the private stream; muxing reads the piece files.
+func (p *mediaPieces) verifyWhileConnected(w http.ResponseWriter, ctx context.Context, client *http.Client, plan *application.MediaPlan, track, part int) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- p.verifyResume(ctx, client, plan, track, part) }()
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	controller := http.NewResponseController(w)
+	for {
+		select {
+		case err := <-done:
+			return err
+		case <-ticker.C:
+			_, err := w.Write([]byte{0})
+			if err == nil {
+				err = controller.Flush()
+			}
+			if err != nil {
+				cancel()
+				<-done
+				return err
+			}
+		}
+	}
 }
 
 func openMediaSource(ctx context.Context, client *http.Client, address string) (*http.Response, error) {
