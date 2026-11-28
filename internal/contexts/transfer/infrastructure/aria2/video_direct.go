@@ -56,16 +56,31 @@ func (c *Client) prepareDirectVideo(ctx context.Context, j *mediaJob) (bool, err
 	if err != nil {
 		return false, downloadDirectoryError(err)
 	}
-	// Before this marker the only possible bytes are from an interrupted import.
-	if _, err := os.Stat(filepath.Join(j.videoInputCache(), "initialized")); errors.Is(err, fs.ErrNotExist) {
+	// Without the marker the files can be from an interrupted import. With
+	// continue=false aria2 needs both a payload and its control file to resume.
+	marker := filepath.Join(j.videoInputCache(), "initialized")
+	_, err = os.Stat(marker)
+	initialized := err == nil
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return false, downloadDirectoryError(err)
+	}
+	var resume bool
+	if initialized {
+		resume, err = hasVideoCheckpoint(path)
+		if err != nil {
+			return false, downloadDirectoryError(err)
+		}
+	}
+	if !resume {
 		if err := resetVideoInput(path); err != nil {
 			return false, downloadDirectoryError(err)
 		}
-		if err := persistence.WriteAtomic(filepath.Join(j.videoInputCache(), "initialized"), nil); err != nil {
+		j.emptyInput = true
+	}
+	if !initialized {
+		if err := persistence.WriteAtomic(marker, nil); err != nil {
 			return false, downloadDirectoryError(err)
 		}
-	} else if err != nil {
-		return false, downloadDirectoryError(err)
 	}
 	s := j.spec
 	s.Directory, s.OutputName = filepath.Dir(path), filepath.Base(path)
@@ -136,7 +151,11 @@ func (j *mediaJob) needsLegacyVideoInput() (bool, error) {
 	if _, err := os.Stat(filepath.Join(j.videoInputCache(), "initialized")); !errors.Is(err, fs.ErrNotExist) {
 		return false, err
 	}
-	for _, file := range []string{j.spec.LegacyVideoPath, j.spec.LegacyVideoPath + ".aria2"} {
+	return hasVideoCheckpoint(j.spec.LegacyVideoPath)
+}
+
+func hasVideoCheckpoint(path string) (bool, error) {
+	for _, file := range []string{path, path + ".aria2"} {
 		info, err := os.Lstat(file)
 		if errors.Is(err, fs.ErrNotExist) {
 			return false, nil

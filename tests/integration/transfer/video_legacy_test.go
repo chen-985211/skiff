@@ -10,6 +10,8 @@ import (
 	"os"
 	"path/filepath"
 	"skiff/internal/contexts/transfer/application"
+	"skiff/internal/contexts/transfer/domain"
+	"skiff/internal/contexts/transfer/infrastructure/persistence"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -183,5 +185,59 @@ func TestCheckpointValidationUsesEngineBandwidthLimits(t *testing.T) {
 				time.Sleep(50 * time.Millisecond)
 			}
 		})
+	}
+}
+
+func TestUnverifiedLegacyVideoRecoversFromZero(t *testing.T) {
+	_, client, state := downloadServiceWithClient(t)
+	dir := t.TempDir()
+	var online, ranged atomic.Bool
+	const content = "an entire video"
+	const id = "000000000000008e"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("ETag", "\"movie\"")
+		if !online.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		if r.Header.Get("Range") != "" {
+			ranged.Store(true)
+		}
+		w.Header().Set("Content-Length", fmt.Sprint(len(content)))
+		w.Header().Set("Accept-Ranges", "none")
+		fmt.Fprint(w, content)
+	}))
+	defer srv.Close()
+	source := srv.URL + "/clip.mp4"
+	public := filepath.Join(dir, "Clip.mp4")
+	if err := os.WriteFile(public, []byte(content[:5]), 0600); err != nil {
+		t.Fatal(err)
+	}
+	record := domain.Record{ID: id, URL: source, Directory: dir, PageMedia: true, Name: "Clip.mp4", OutputName: "Clip.mp4", Path: public, Status: domain.Paused, SourceConfirmed: true, Version: domain.SourceVersion{Resource: source, ETag: "\"movie\""}, Total: int64(len(content)), Completed: 5}
+	repo := persistence.Repository{Path: filepath.Join(state, "interrupted-video.json")}
+	if err := repo.Save(t.Context(), application.State{Version: 1, Tasks: []domain.Record{record}}); err != nil {
+		t.Fatal(err)
+	}
+	s := application.New(client, repo, dir, nil)
+	if err := s.Open(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Execute(t.Context(), id, application.Resume); err != nil {
+		t.Fatal(err)
+	}
+	stopped := awaitTask(t, s, id, func(v application.TaskDTO) bool { return v.Status == "waiting_network" || v.Status == "error" })
+	if stopped.Status != "waiting_network" {
+		t.Fatal(stopped)
+	}
+	online.Store(true)
+	done := awaitTask(t, s, id, func(v application.TaskDTO) bool { return v.Status == "error" || v.Status == "complete" })
+	if done.Status != "complete" || stopped.Completed != 0 || ranged.Load() {
+		t.Fatalf("started fresh in a private directory but probed stale %d-byte public offset (range=%v): %s", stopped.Completed, ranged.Load(), done.Failure)
+	}
+	if b, err := os.ReadFile(done.Path); err != nil || string(b) != content {
+		t.Fatal(string(b), err)
+	}
+	if b, err := os.ReadFile(public); err != nil || string(b) != content[:5] {
+		t.Fatal("original partial changed", string(b), err)
 	}
 }

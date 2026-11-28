@@ -123,6 +123,7 @@ type Task struct {
 }
 
 type Observation struct {
+	ProgressKnown           bool // The engine confirmed that this input started with zero reusable bytes.
 	MergeProgress           float64
 	Merging                 bool
 	Seeding                 bool
@@ -139,7 +140,7 @@ func (t *Task) Observe(o Observation) {
 	switch o.Status {
 	case Waiting, WaitingNetwork, Active, Paused, Failed:
 		// A restored transfer can report no lengths until its file is opened.
-		if o.Total == 0 && o.Completed == 0 {
+		if !o.ProgressKnown && o.Total == 0 && o.Completed == 0 {
 			o.Total, o.Completed = t.record.Total, t.record.Completed
 		}
 	case Complete:

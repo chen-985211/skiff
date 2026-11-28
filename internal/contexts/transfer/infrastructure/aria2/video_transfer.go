@@ -22,6 +22,7 @@ import (
 
 type mediaJob struct {
 	subtitleSuffixes atomic.Pointer[[]string]
+	emptyInput       bool
 	awaitingName     bool
 	checking         bool
 	legacyOutput     string
@@ -245,7 +246,7 @@ func (c *Client) prepareRestoredMedia(ctx context.Context, j *mediaJob, receipt 
 	}
 	c.media.mu.Lock()
 	defer c.media.mu.Unlock()
-	j.pieces = pending.pieces
+	j.pieces, j.emptyInput = pending.pieces, pending.emptyInput
 	if queued && !j.paused && ctx.Err() == nil {
 		err = c.call(ctx, "aria2.unpause", []any{j.spec.ID}, nil)
 	}
@@ -384,7 +385,11 @@ func (g *mediaJobs) observe(all []application.Observation) []application.Observa
 		o := application.Observation{ID: id, Status: "waiting"}
 		if found {
 			o = all[i]
+			if o.Completed > 0 {
+				j.emptyInput = false
+			}
 		}
+		o.ProgressKnown = j.emptyInput
 		ready := false
 		if !j.checking && j.result == nil {
 			inputComplete := o.Status == "complete" && j.result == nil
