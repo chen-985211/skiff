@@ -52,6 +52,9 @@ func TestSegmentedVideoResumesAtInterruptedSegment(t *testing.T) {
 			second := make(chan struct{})
 			files := http.FileServer(http.Dir(dir))
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasSuffix(r.URL.Path, ".ts") {
+					w.Header().Set("ETag", `"unchanged"`)
+				}
 				switch r.URL.Path {
 				case "/film0.ts":
 					if r.Method == http.MethodGet {

@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"regexp"
 	"skiff/internal/contexts/transfer/application"
+	"skiff/internal/contexts/transfer/domain"
 	"strconv"
 	"strings"
 	"time"
@@ -240,7 +241,7 @@ func dashParts(base *url.URL, set dashSet, rep dashRep, duration time.Duration) 
 	return parts
 }
 func (m mediaPage) dash(ctx context.Context, address string) ([]application.VideoFormat, int, []application.VideoSubtitle, error) {
-	b, base, err := m.resource(ctx, address, 2<<20)
+	b, base, manifest, err := m.manifest(ctx, address)
 	if err != nil {
 		return nil, 0, nil, err
 	}
@@ -283,7 +284,7 @@ func (m mediaPage) dash(ctx context.Context, address string) ([]application.Vide
 			if len(parts) == 0 {
 				continue
 			}
-			f := application.VideoFormat{URL: fmt.Sprintf("%s#skiff-rendition-%d-%d", address, len(video), len(audio)), Plan: &application.MediaPlan{Tracks: [][]string{parts}}, Extension: "mp4", Height: max(r.Height, set.Height)}
+			f := application.VideoFormat{URL: fmt.Sprintf("%s#skiff-rendition-%d-%d", address, len(video), len(audio)), Plan: &application.MediaPlan{Tracks: [][]string{parts}, Manifests: []domain.MediaManifest{manifest}}, Extension: "mp4", Height: max(r.Height, set.Height)}
 			switch kind {
 			case "video":
 				video = append(video, f)

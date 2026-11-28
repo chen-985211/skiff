@@ -98,6 +98,8 @@ func (p *mediaPieces) serve(w http.ResponseWriter, r *http.Request, s applicatio
 	defer p.mu.Unlock()
 	client := sourceClient(s)
 	var size int64
+	reused := false
+	checked := false
 	for i, track := range s.Media.Tracks {
 		for k, address := range track {
 			if err := r.Context().Err(); err != nil {
@@ -107,10 +109,17 @@ func (p *mediaPieces) serve(w http.ResponseWriter, r *http.Request, s applicatio
 			stat, err := os.Stat(name)
 			if err == nil {
 				size += stat.Size()
+				reused = true
 				continue
 			}
 			if !errors.Is(err, os.ErrNotExist) {
 				return downloadDirectoryError(err)
+			}
+			if reused && !checked {
+				if err := p.verifyResume(r.Context(), client, s.Media, i, k); err != nil {
+					return err
+				}
+				checked = true
 			}
 			p.bytes.Store(size)
 			n, err := p.fetch(r.Context(), client, address, name, w)
@@ -127,7 +136,7 @@ func (p *mediaPieces) serve(w http.ResponseWriter, r *http.Request, s applicatio
 	return err
 }
 
-func openMediaSource(ctx context.Context, client *http.Client, address string) (io.ReadCloser, error) {
+func openMediaSource(ctx context.Context, client *http.Client, address string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
 		return nil, application.ErrVideoSource
@@ -137,31 +146,35 @@ func openMediaSource(ctx context.Context, client *http.Client, address string) (
 		return nil, err
 	}
 	if resp.StatusCode == http.StatusOK {
-		return resp.Body, nil
+		return resp, nil
 	}
 	resp.Body.Close()
-	switch resp.StatusCode {
+	return nil, mediaStatusError(resp.StatusCode)
+}
+
+func mediaStatusError(status int) error {
+	switch status {
 	case http.StatusUnauthorized, http.StatusForbidden, http.StatusProxyAuthRequired:
-		return nil, application.ErrDownloadAuthorization
+		return application.ErrDownloadAuthorization
 	case http.StatusNotFound, http.StatusGone:
-		return nil, application.ErrDownloadNotFound
+		return application.ErrDownloadNotFound
 	default:
-		return nil, application.ErrVideoSource
+		return application.ErrVideoSource
 	}
 }
 
 func (p *mediaPieces) fetch(ctx context.Context, client *http.Client, address, name string, w io.Writer) (int64, error) {
-	body, err := openMediaSource(ctx, client, address)
+	resp, err := openMediaSource(ctx, client, address)
 	if err != nil {
 		return 0, err
 	}
-	defer body.Close()
+	defer resp.Body.Close()
 	f, err := os.CreateTemp(p.dir, ".part-*")
 	if err != nil {
 		return 0, downloadDirectoryError(err)
 	}
 	defer os.Remove(f.Name())
-	n, err := io.Copy(mediaProgressWriter{io.MultiWriter(w, f), &p.bytes}, body)
+	n, err := io.Copy(mediaProgressWriter{io.MultiWriter(w, f), &p.bytes}, resp.Body)
 	if err == nil {
 		err = f.Sync()
 	}
@@ -175,6 +188,9 @@ func (p *mediaPieces) fetch(ctx context.Context, client *http.Client, address, n
 	}
 	if closeErr != nil {
 		return 0, downloadDirectoryError(closeErr)
+	}
+	if err := savePieceVersion(name, responseVersion(resp)); err != nil {
+		return 0, downloadDirectoryError(err)
 	}
 	if err = os.Rename(f.Name(), name); err != nil {
 		return 0, downloadDirectoryError(err)

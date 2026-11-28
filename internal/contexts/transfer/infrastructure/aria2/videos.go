@@ -3,6 +3,7 @@ package aria2
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"image"
@@ -26,6 +27,7 @@ import (
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
 	"skiff/internal/contexts/transfer/application"
+	"skiff/internal/contexts/transfer/domain"
 )
 
 type mediaPage struct{ client *http.Client }
@@ -46,29 +48,36 @@ func mediaURL(base *url.URL, raw string) string {
 	}
 	return ""
 }
-func (m mediaPage) resource(ctx context.Context, address string, limit int64) ([]byte, *url.URL, error) {
+func (m mediaPage) resource(ctx context.Context, address string, limit int64) ([]byte, *url.URL, domain.SourceVersion, error) {
 	req, err := http.NewRequestWithContext(ctx, "GET", address, nil)
 	if err != nil {
-		return nil, nil, application.ErrVideoSource
+		return nil, nil, domain.SourceVersion{}, application.ErrVideoSource
 	}
 	res, err := m.client.Do(req)
 	if err != nil {
-		return nil, nil, application.Wrap(application.ErrAttachmentPageRead, err)
+		return nil, nil, domain.SourceVersion{}, application.Wrap(application.ErrAttachmentPageRead, err)
 	}
 	defer res.Body.Close()
 	if res.StatusCode != 200 {
-		return nil, nil, application.ErrAttachmentPageRead
+		return nil, nil, domain.SourceVersion{}, application.ErrAttachmentPageRead
 	}
 	b, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
 	if err != nil || int64(len(b)) > limit {
-		return nil, nil, application.ErrAttachmentPageSize
+		return nil, nil, domain.SourceVersion{}, application.ErrAttachmentPageSize
 	}
-	return b, res.Request.URL, nil
+	version := responseVersion(res)
+	version.Resource = address
+	return b, res.Request.URL, version, nil
+}
+
+func (m mediaPage) manifest(ctx context.Context, address string) ([]byte, *url.URL, domain.MediaManifest, error) {
+	data, base, version, err := m.resource(ctx, address, 2<<20)
+	return data, base, domain.MediaManifest{SourceVersion: version, SHA256: fmt.Sprintf("%x", sha256.Sum256(data))}, err
 }
 func (m mediaPage) thumbnail(ctx context.Context, source string) image.Image {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	b, _, err := m.resource(ctx, source, 2<<20)
+	b, _, _, err := m.resource(ctx, source, 2<<20)
 	if err != nil {
 		return nil
 	}

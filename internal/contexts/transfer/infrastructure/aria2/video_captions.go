@@ -28,7 +28,7 @@ func (m mediaPage) hlsSubtitle(ctx context.Context, u string, attrs map[string]s
 	case "vtt", "srt":
 		return s, true
 	case "m3u8":
-		data, base, err := m.resource(ctx, u, 2<<20)
+		data, base, _, err := m.resource(ctx, u, 2<<20)
 		if err != nil {
 			return s, false
 		}
@@ -152,13 +152,13 @@ func serveWebVTT(w http.ResponseWriter, r *http.Request, s application.TransferS
 	track := captionTrack{seen: map[string]bool{}}
 	var size int
 	for _, address := range s.Media.Tracks[0] {
-		body, err := openMediaSource(r.Context(), client, address)
+		resp, err := openMediaSource(r.Context(), client, address)
 		if err != nil {
 			return err
 		}
 		const maxSegment = 2 << 20
-		data, err := io.ReadAll(io.LimitReader(body, maxSegment+1))
-		body.Close()
+		data, err := io.ReadAll(io.LimitReader(resp.Body, maxSegment+1))
+		resp.Body.Close()
 		if err != nil {
 			if !connectionInterrupted(err) {
 				return application.Wrap(application.ErrVideoSource, err)

@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"regexp"
 	"skiff/internal/contexts/transfer/application"
+	"skiff/internal/contexts/transfer/domain"
 	"strconv"
 	"strings"
 )
@@ -41,8 +42,8 @@ func onlyAudioCodecs(codecs string) bool {
 	return true
 }
 
-func hlsAudioFormat(address string, parts []string) application.VideoFormat {
-	return application.VideoFormat{URL: address, Extension: "m4a", AudioOnly: true, Plan: &application.MediaPlan{Tracks: [][]string{parts}, AudioOnly: true}}
+func hlsAudioFormat(address string, parts []string, manifests ...domain.MediaManifest) application.VideoFormat {
+	return application.VideoFormat{URL: address, Extension: "m4a", AudioOnly: true, Plan: &application.MediaPlan{Tracks: [][]string{parts}, AudioOnly: true, Manifests: manifests}}
 }
 
 func audioSegments(parts []string) bool {
@@ -57,7 +58,7 @@ func audioSegments(parts []string) bool {
 }
 
 func (m mediaPage) hls(ctx context.Context, address string, height int) ([]application.VideoFormat, int, []application.VideoSubtitle, error) {
-	data, base, err := m.resource(ctx, address, 2<<20)
+	data, base, master, err := m.manifest(ctx, address)
 	if err != nil {
 		return nil, 0, nil, err
 	}
@@ -104,53 +105,61 @@ func (m mediaPage) hls(ctx context.Context, address string, height int) ([]appli
 			return nil, 0, nil, application.ErrVideoSource
 		}
 		if audioSegments(pieces) {
-			return []application.VideoFormat{hlsAudioFormat(address, pieces)}, dur, subs, nil
+			return []application.VideoFormat{hlsAudioFormat(address, pieces, master)}, dur, subs, nil
 		}
-		return []application.VideoFormat{{URL: address, Height: height, Extension: "mp4", Plan: &application.MediaPlan{Tracks: [][]string{pieces}}}}, dur, subs, nil
+		return []application.VideoFormat{{URL: address, Height: height, Extension: "mp4", Plan: &application.MediaPlan{Tracks: [][]string{pieces}, Manifests: []domain.MediaManifest{master}}}}, dur, subs, nil
 	}
-	get := func(u string) ([]string, int) {
-		b, url, e := m.resource(ctx, u, 2<<20)
+	type track struct {
+		parts    []string
+		seconds  int
+		manifest domain.MediaManifest
+	}
+	get := func(u string) track {
+		b, url, manifest, e := m.manifest(ctx, u)
 		if e != nil {
-			return nil, 0
+			return track{}
 		}
 		parts, d, ok := hlsPieces(strings.Split(string(b), "\n"), url)
 		if !ok {
-			return nil, 0
+			return track{}
 		}
-		return parts, d
+		return track{parts, d, manifest}
 	}
 	var result []application.VideoFormat
 	duration := 0
-	audioPieces := map[string][]string{}
+	audioPieces := map[string]track{}
 	for _, v := range variants {
-		parts, d := get(v.url)
+		variant := get(v.url)
+		parts, d := variant.parts, variant.seconds
 		if len(parts) == 0 {
 			continue
 		}
 		if v.audioOnly || v.inferAudio && audioSegments(parts) {
-			if audioPieces[v.url] == nil {
-				result = append(result, hlsAudioFormat(v.url, parts))
-				audioPieces[v.url] = parts
+			if audioPieces[v.url].parts == nil {
+				result = append(result, hlsAudioFormat(v.url, parts, master, variant.manifest))
+				audioPieces[v.url] = variant
 			}
 			duration = max(duration, d)
 			continue
 		}
 		tracks := [][]string{parts}
+		manifests := []domain.MediaManifest{master, variant.manifest}
 		if u := audios[v.group]; u != "" {
 			audio, exists := audioPieces[u]
 			if !exists {
-				audio, _ = get(u)
+				audio = get(u)
 				audioPieces[u] = audio
-				if len(audio) > 0 {
-					result = append(result, hlsAudioFormat(u, audio))
+				if len(audio.parts) > 0 {
+					result = append(result, hlsAudioFormat(u, audio.parts, master, audio.manifest))
 				}
 			}
-			if len(audio) == 0 {
+			if len(audio.parts) == 0 {
 				continue
 			}
-			tracks = append(tracks, audio)
+			tracks = append(tracks, audio.parts)
+			manifests = append(manifests, audio.manifest)
 		}
-		result = append(result, application.VideoFormat{URL: v.url, Height: v.height, Extension: "mp4", Plan: &application.MediaPlan{Tracks: tracks}})
+		result = append(result, application.VideoFormat{URL: v.url, Height: v.height, Extension: "mp4", Plan: &application.MediaPlan{Tracks: tracks, Manifests: manifests}})
 		duration = max(duration, d)
 	}
 	if len(result) == 0 {
