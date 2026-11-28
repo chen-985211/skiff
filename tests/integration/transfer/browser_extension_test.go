@@ -21,7 +21,7 @@ import (
 func TestBrowserExtensionAcceptance(t *testing.T) {
 	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/" {
-			fmt.Fprint(w, `<!doctype html><div id="batch"><a href="/new.zip">New</a> <a href="/existing.zip">Existing</a> <a href="/retry.zip">Retry</a></div><a href="/browser.zip" download>Browser download</a>`)
+			fmt.Fprintf(w, `<!doctype html><div id="batch"><a href="/new.zip">http://%[1]s/new.zip</a><br>http://%[1]s/existing.zip<br><a href="/retry.zip">Retry</a></div><a href="/browser.zip" download>Browser download</a>`, r.Host)
 			return
 		}
 		if r.URL.Path == "/existing.zip" && r.Method == "GET" {

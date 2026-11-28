@@ -25,16 +25,28 @@ async function selectedLinks(tab, frameId, plainText = "") {
         const selection = window.getSelection();
         if (!selection?.rangeCount || selection.isCollapsed) return [];
         const range = selection.getRangeAt(0);
-        const links = [...document.querySelectorAll("a[href]")]
-          .filter((a) => range.intersectsNode(a))
-          .map((a) => a.href)
+        const node = range.commonAncestorContainer;
+        const parent =
+          node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
+        const enclosingLink = parent?.closest("a[href]");
+        if (enclosingLink) {
+          return /^https?:\/\//i.test(enclosingLink.href)
+            ? [enclosingLink.href]
+            : [];
+        }
+        const selected = range.cloneContents();
+        for (const link of selected.querySelectorAll("a[href]")) {
+          link.replaceWith(/^https?:\/\//i.test(link.href) ? " " + link.href + " " : " ");
+        }
+        // textContent joins adjacent blocks, including the text on either side of a line break.
+        const blocks = "br,p,div,li,td,th,pre,h1,h2,h3,h4,h5,h6,section,article,blockquote";
+        for (const block of selected.querySelectorAll(blocks)) {
+          block.before(" ");
+          block.after(" ");
+        }
+        return selected.textContent
+          .split(/\s+/)
           .filter((url) => /^https?:\/\//i.test(url));
-        return links.length
-          ? links
-          : selection
-              .toString()
-              .split(/\s+/)
-              .filter((url) => /^https?:\/\//i.test(url));
       },
     });
     return result;
