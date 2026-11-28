@@ -150,8 +150,6 @@ func (p cachedPieceCheck) verify(ctx context.Context, client *http.Client, trans
 	if !v.Verified() || v.Resource == "" {
 		return p.compareContents(ctx, client, transfer)
 	}
-	probeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
 	// A server may disable compression for HEAD or byte ranges. Only the
 	// original full GET is authoritative when those cheaper probes disagree.
 	probes := [...]struct {
@@ -160,7 +158,7 @@ func (p cachedPieceCheck) verify(ctx context.Context, client *http.Client, trans
 	}{{http.MethodHead, false}, {http.MethodGet, true}, {http.MethodGet, false}}
 	for _, probe := range probes {
 		fullGet := probe.method == http.MethodGet && !probe.ranged
-		req, err := http.NewRequestWithContext(probeCtx, probe.method, p.address, nil)
+		req, err := http.NewRequestWithContext(ctx, probe.method, p.address, nil)
 		if err != nil {
 			return application.ErrVideoSource
 		}
@@ -170,11 +168,18 @@ func (p cachedPieceCheck) verify(ctx context.Context, client *http.Client, trans
 		if probe.ranged {
 			req.Header.Set("Range", "bytes=0-0")
 		}
-		resp, err := client.Do(req)
+		probeCtx, cancel := context.WithTimeout(ctx, mediaValidationIdle)
+		resp, err := client.Do(req.WithContext(probeCtx))
+		if err == nil {
+			resp.Body.Close()
+		}
+		cancel()
 		if err != nil {
+			if !fullGet && ctx.Err() == nil && connectionInterrupted(err) {
+				continue
+			}
 			return err
 		}
-		resp.Body.Close()
 		if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusPartialContent {
 			// A CDN may reject HEAD or a range even when a normal GET works.
 			// Honour upstream backoff without making additional requests.

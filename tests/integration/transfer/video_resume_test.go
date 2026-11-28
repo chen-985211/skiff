@@ -46,10 +46,12 @@ func TestReopeningMediaCacheReclaimsOnlyAbandonedPieces(t *testing.T) {
 func TestSegmentedVideoResumesAtInterruptedSegment(t *testing.T) {
 	dir := t.TempDir()
 	mediaTool(t, "ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=128x96:rate=8", "-t", "3", "-c:v", "libx264", "-g", "8", "-sc_threshold", "0", "-f", "hls", "-hls_time", "1", filepath.Join(dir, "film.m3u8"))
-	for _, mode := range []string{"pause", "offline", "head-missing-tag", "gzip-vary", "gzip-only recovery", "gzip without range", "range rejected"} {
+	for _, mode := range []string{"pause", "offline", "head-missing-tag", "gzip-vary", "gzip-only recovery", "gzip without range", "range rejected", "slow probes"} {
 		t.Run(mode, func(t *testing.T) {
 			var firstGets, conditionalGets atomic.Int32
-			gzipVariant := mode == "gzip-vary" || mode == "gzip without range" || mode == "range rejected"
+			fullGzipOnly := mode == "gzip without range" || mode == "slow probes"
+			gzipVariant := mode == "gzip-vary" || fullGzipOnly || mode == "range rejected"
+			var canceledFull atomic.Bool
 			var online atomic.Bool
 			var once sync.Once
 			second := make(chan struct{})
@@ -83,6 +85,16 @@ func TestSegmentedVideoResumesAtInterruptedSegment(t *testing.T) {
 					}
 					if gzipVariant {
 						w.Header().Set("Vary", "Accept-Encoding")
+						if mode == "slow probes" && r.Header.Get("If-Match") != "" {
+							select {
+							case <-time.After(4 * time.Second):
+							case <-r.Context().Done():
+								if r.Method == http.MethodGet && r.Header.Get("Range") == "" {
+									canceledFull.Store(true)
+								}
+								return
+							}
+						}
 						if r.Method == http.MethodHead {
 							w.WriteHeader(http.StatusMethodNotAllowed)
 							return
@@ -91,7 +103,7 @@ func TestSegmentedVideoResumesAtInterruptedSegment(t *testing.T) {
 							w.WriteHeader(http.StatusNotAcceptable)
 							return
 						}
-						if r.Header.Get("Accept-Encoding") == "gzip" && (mode != "gzip without range" || r.Header.Get("Range") == "") {
+						if r.Header.Get("Accept-Encoding") == "gzip" && (!fullGzipOnly || r.Header.Get("Range") == "") {
 							w.Header().Set("ETag", "\"compressed\"")
 							w.Header().Set("Content-Encoding", "gzip")
 							http.ServeContent(w, r, "film0.ts", time.Time{}, bytes.NewReader(compressed.Bytes()))
@@ -143,11 +155,17 @@ func TestSegmentedVideoResumesAtInterruptedSegment(t *testing.T) {
 				awaitTask(t, s, id, func(v application.TaskDTO) bool { return v.Status == "waiting_network" })
 				online.Store(true)
 			}
-			task := awaitTask(t, s, id, func(v application.TaskDTO) bool { return v.Status == "complete" || v.Status == "error" })
+			timeout := 12 * time.Second
+			if mode == "slow probes" {
+				timeout += 12 * time.Second
+			}
+			task := awaitTaskWithin(t, s, id, timeout, func(v application.TaskDTO) bool {
+				return v.Status == "complete" || v.Status == "error" || canceledFull.Load()
+			})
 			if task.Status != "complete" {
 				t.Fatal(task)
 			}
-			if (mode == "gzip without range" || mode == "range rejected") && conditionalGets.Load() != 1 {
+			if (fullGzipOnly || mode == "range rejected") && conditionalGets.Load() != 1 {
 				t.Errorf("expected one full conditional verification, got %d", conditionalGets.Load())
 			}
 			if n := firstGets.Load(); n != 1 {
