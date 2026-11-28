@@ -62,25 +62,24 @@ func (s targetScratch) remove() error {
 	if err != nil {
 		return err
 	}
-	var changed error
-	if id != s.DirectoryID {
-		changed = &os.PathError{Op: "locate original scratch directory", Path: s.Directory, Err: fs.ErrNotExist}
+	unavailable := &os.PathError{Op: "locate original scratch directory", Path: s.Directory, Err: fs.ErrNotExist}
+	if s.DirectoryID != "" && id != s.DirectoryID {
+		return unavailable
 	}
 	dir := filepath.Join(s.Directory, ".skiff-work-"+s.Token)
 	info, err := os.Lstat(dir)
 	if errors.Is(err, fs.ErrNotExist) {
-		// An empty mount point does not prove the original spool is gone.
-		return changed
-	}
-	// Older journals identify an existing scratch directory solely by its token.
-	if s.DirectoryID == "" {
-		changed = nil
+		if s.DirectoryID == "" {
+			// A legacy journal cannot distinguish a missing spool from an empty mount point.
+			return unavailable
+		}
+		return nil
 	}
 	if err != nil {
 		return err
 	}
 	if !info.IsDir() {
-		return changed
+		return nil
 	}
 	root, err := os.OpenRoot(dir)
 	if err != nil {
@@ -89,13 +88,13 @@ func (s targetScratch) remove() error {
 	defer root.Close()
 	owner, err := root.ReadFile("owner")
 	if errors.Is(err, fs.ErrNotExist) {
-		return changed
+		return nil
 	}
 	if err != nil {
 		return err
 	}
 	if string(owner) != s.Token {
-		return changed
+		return nil
 	}
 	if err := root.Remove("payload"); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err

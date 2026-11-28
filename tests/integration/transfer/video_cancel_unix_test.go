@@ -3,7 +3,9 @@
 package transfer_test
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -160,5 +162,66 @@ func TestRemovalWaitsForInFlightPieceWriter(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Dir(pieces)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("cache survived completed removal", err)
+	}
+}
+
+func TestCopiedScratchOnReplacementDirectoryCannotAcknowledgeOriginal(t *testing.T) {
+	t.Parallel()
+	_, client, state := downloadServiceWithClient(t)
+	const id, token = "000000000000001e", "copied-owner-token"
+	cache := filepath.Join(state, "media", id)
+	dir := filepath.Join(t.TempDir(), "destination")
+	if err := os.MkdirAll(cache, 0700); err != nil {
+		t.Fatal(err)
+	}
+	makeCopy := func() {
+		work := filepath.Join(dir, ".skiff-work-"+token)
+		if err := os.MkdirAll(work, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(work, "owner"), []byte(token), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(work, "payload"), []byte("unfinished"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	makeCopy()
+	var st unix.Stat_t
+	if err := unix.Stat(dir, &st); err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(map[string]string{"Directory": dir, "Token": token, "DirectoryID": fmt.Sprintf("%x:%x", st.Dev, st.Ino)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	journal := filepath.Join(cache, "scratch.json")
+	if err := os.WriteFile(journal, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(dir, dir+"-original"); err != nil {
+		t.Fatal(err)
+	}
+	makeCopy()
+	if err := client.DiscardMedia(id); err == nil {
+		t.Error("used backup's marker to acknowledge original")
+	}
+	if _, err := os.Stat(journal); err != nil {
+		t.Error("lost ownership journal", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".skiff-work-"+token, "payload")); err != nil {
+		t.Error("changed replacement directory", err)
+	}
+	if err := os.Rename(dir, dir+"-copy"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(dir+"-original", dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.DiscardMedia(id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".skiff-work-"+token)); !os.IsNotExist(err) {
+		t.Fatal("left original scratch", err)
 	}
 }
