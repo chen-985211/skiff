@@ -12,18 +12,6 @@ import (
 	"skiff/internal/contexts/transfer/application"
 )
 
-type cancellableFile struct {
-	file *os.File
-	ctx  context.Context
-}
-
-func (f cancellableFile) Read(buf []byte) (int, error) {
-	if err := f.ctx.Err(); err != nil {
-		return 0, err
-	}
-	return f.file.Read(buf)
-}
-func (f cancellableFile) Close() error { return f.file.Close() }
 func openPayload(root *os.Root, name string, size int64) (*os.File, os.FileInfo, error) {
 	st, err := root.Lstat(name)
 	if err != nil {
@@ -104,7 +92,7 @@ func (c *Client) VerifyFiles(ctx context.Context, hash, dir string) error {
 		if err != nil {
 			return nil, err
 		}
-		return cancellableFile{file, ctx}, nil
+		return cancellableReader{file, ctx}, nil
 	})
 	if ctx.Err() != nil {
 		return ctx.Err()
@@ -238,7 +226,7 @@ func (m *fileMove) copyOne(ctx context.Context, name string, size int64) error {
 		return err
 	}
 	m.files = append(m.files, copiedFile{name, src, dst})
-	_, err = io.Copy(out, cancellableFile{in, ctx})
+	_, err = io.Copy(out, cancellableReader{in, ctx})
 	if err == nil {
 		err = out.Sync()
 	}

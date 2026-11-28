@@ -106,7 +106,7 @@ func (c *Client) WriteTorrent(ctx context.Context, source, dest string, trackers
 		if err != nil {
 			return nil, err
 		}
-		return cancellableFile{file, ctx}, nil
+		return cancellableReader{file, ctx}, nil
 	})
 	if ctx.Err() != nil {
 		return empty, ctx.Err()

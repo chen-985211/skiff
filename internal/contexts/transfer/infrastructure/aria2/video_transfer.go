@@ -285,7 +285,7 @@ func mergeMedia(ctx context.Context, j *mediaJob) (string, error) {
 			var part *multipart.Part
 			part, e = mr.NextPart()
 			if e == nil {
-				_, e = io.Copy(f, part)
+				_, e = io.Copy(f, cancellableReader{part, ctx})
 			}
 		}
 		closeErr := f.Close()

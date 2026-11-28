@@ -30,7 +30,7 @@ func publishNewFile(ctx context.Context, src, dest string) error {
 	if err != nil {
 		return err
 	}
-	_, err = io.Copy(out, cancellableFile{in, ctx})
+	_, err = io.Copy(out, cancellableReader{in, ctx})
 	err = errors.Join(err, out.Sync(), out.Close())
 	if err != nil {
 		_ = os.Remove(dest)

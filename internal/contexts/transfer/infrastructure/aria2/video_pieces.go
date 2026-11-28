@@ -159,7 +159,7 @@ func (p *mediaPieces) copyTrack(ctx context.Context, dst io.Writer, track, count
 		if err != nil {
 			return err
 		}
-		_, err = io.Copy(dst, f)
+		_, err = io.Copy(dst, cancellableReader{f, ctx})
 		f.Close()
 		if err != nil {
 			return err
