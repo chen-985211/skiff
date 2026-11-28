@@ -3,8 +3,9 @@ package domain
 // MediaPlan describes the ordered pieces of a public on-demand rendition.
 // The first track holds video (or standalone audio); a second holds its accompanying audio.
 type MediaPlan struct {
-	// CaptionHeaders are the ordered EXT-X-MAP piece indexes in a WebVTT track.
-	CaptionHeaders []int `json:",omitempty"`
+	// CaptionHeaders are the ordered EXT-X-MAP indexes. An empty list records a
+	// playlist with no map; nil identifies older queues that did not save layout.
+	CaptionHeaders []int `json:",omitzero"`
 	// Single-track HLS can omit all stream type information.
 	StreamType string          `json:",omitempty"`
 	SourcePage string          `json:",omitempty"`

@@ -135,8 +135,8 @@ func TestVideoMissingSegmentShowsFileError(t *testing.T) {
 }
 
 func TestHLSSubtitlePlaylistFollowsVideoTime(t *testing.T) {
-	for _, sharedHeader := range []bool{false, true} {
-		t.Run(fmt.Sprintf("sharedHeader=%v", sharedHeader), func(t *testing.T) {
+	for _, mode := range []string{"embedded", "shared", "restored shared", "restored cached header"} {
+		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
 			files := map[string]string{
 				"/master.m3u8": "#EXTM3U\n#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"s\",LANGUAGE=\"en\",NAME=\"English\",URI=\"subs.m3u8\"\n#EXT-X-STREAM-INF:BANDWIDTH=100,SUBTITLES=\"s\"\nvideo.m3u8\n",
@@ -146,7 +146,7 @@ func TestHLSSubtitlePlaylistFollowsVideoTime(t *testing.T) {
 				"/last.vtt":    "WEBVTT\nX-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:1350000\n\n00:00:01.000 --> 00:00:02.000\nSecond\n",
 				"/chosen.mp4":  "direct file",
 			}
-			if sharedHeader {
+			if mode != "embedded" {
 				files["/subs.m3u8"] = "#EXTM3U\n#EXT-X-MAP:URI=\"first-header.vtt\"\n#EXTINF:5,\nfirst.vtt\n#EXT-X-MAP:URI=\"last-header.vtt\"\n#EXTINF:5,\nlast.vtt\n#EXT-X-ENDLIST\n"
 				for _, name := range []string{"first", "last"} {
 					header, cues, _ := strings.Cut(files["/"+name+".vtt"], "\n\n")
@@ -163,10 +163,23 @@ func TestHLSSubtitlePlaylistFollowsVideoTime(t *testing.T) {
 				fmt.Fprint(w, b)
 			}))
 			defer s.Close()
-			svc := downloadService(t)
+			svc, _, state := downloadServiceWithClient(t)
 			vs, err := svc.FindVideos(t.Context(), s.URL+"/master.m3u8", application.NetworkSettings{})
 			if err != nil || len(vs) != 1 || len(vs[0].Subtitles) != 1 || vs[0].Subtitles[0].Plan == nil || vs[0].Subtitles[0].Plan.SourcePage != s.URL+"/master.m3u8" {
 				t.Fatalf("missing English captions: %v %v", vs, err)
+			}
+			if strings.HasPrefix(mode, "restored") {
+				old := vs[0].Subtitles[0].Plan
+				vs[0].Subtitles[0].Plan = &application.MediaPlan{Tracks: old.Tracks, WebVTT: true, Manifests: old.Manifests, SourcePage: old.SourcePage}
+			}
+			if mode == "restored cached header" {
+				pieces := filepath.Join(state, "media", "0000000000000002", "pieces")
+				if err := os.MkdirAll(pieces, 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(pieces, "0-0"), []byte(files["/first-header.vtt"]), 0600); err != nil {
+					t.Fatal(err)
+				}
 			}
 			sel := application.VideoSelection{Title: "Lecture", Format: application.VideoFormat{URL: s.URL + "/chosen.mp4", Extension: "mp4"}, Subtitle: &vs[0].Subtitles[0]}
 			_, err = svc.AddVideos(t.Context(), []application.VideoSelection{sel}, svc.Snapshot().Directory, 0, application.NetworkSettings{})

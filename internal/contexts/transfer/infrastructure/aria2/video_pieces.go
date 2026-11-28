@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -102,6 +103,7 @@ func (p *mediaPieces) serve(w http.ResponseWriter, r *http.Request, s applicatio
 	reused := false
 	checked := false
 	for i, track := range s.Media.Tracks {
+		captions := captionTrack{legacyLayout: s.Media.WebVTT && s.Media.CaptionHeaders == nil}
 		for k, address := range track {
 			if err := r.Context().Err(); err != nil {
 				return err
@@ -110,6 +112,18 @@ func (p *mediaPieces) serve(w http.ResponseWriter, r *http.Request, s applicatio
 			stat, err := os.Stat(name)
 			if err == nil {
 				size += stat.Size()
+				if captions.legacyLayout {
+					if size > maxCaptionTrack {
+						return application.ErrVideoSource
+					}
+					data, err := readCaptionPiece(name)
+					if err != nil {
+						return err
+					}
+					if err := captions.appendTo(nil, data, false); err != nil {
+						return err
+					}
+				}
 				reused = true
 				continue
 			}
@@ -125,7 +139,11 @@ func (p *mediaPieces) serve(w http.ResponseWriter, r *http.Request, s applicatio
 			p.bytes.Store(size)
 			var n int64
 			if s.Media.WebVTT {
-				n, err = p.fetchCaption(r.Context(), client, address, name, w, size, s.Media.CaptionHeaders, k)
+				index, init := slices.BinarySearch(s.Media.CaptionHeaders, k)
+				if !captions.legacyLayout {
+					captions.shared = index > 0
+				}
+				n, err = p.fetchCaption(r.Context(), client, address, name, w, size, &captions, init)
 			} else {
 				n, err = p.fetch(r.Context(), client, address, name, w)
 			}

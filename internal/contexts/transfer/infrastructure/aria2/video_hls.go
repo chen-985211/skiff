@@ -183,7 +183,7 @@ func (m mediaPage) hls(ctx context.Context, address string, height int) ([]appli
 }
 func hlsPieces(lines []string, base *url.URL) ([]string, []int, int, bool) {
 	var parts []string
-	var headers []int
+	headers := []int{}
 	var seconds float64
 	ended := false
 	for _, line := range lines {

@@ -78,6 +78,7 @@ func cueClock(ms int64) string {
 
 // WebVTT segments may restart their local clock. MPEGTS maps it to the shared 90 kHz media timeline.
 type captionTrack struct {
+	legacyLayout bool
 	shared       bool
 	sharedOffset int64
 	origin       int64
@@ -125,15 +126,14 @@ func (t *captionTrack) appendTo(out *bytes.Buffer, data []byte, init bool) error
 	raw := strings.ReplaceAll(strings.TrimPrefix(string(data), "\ufeff"), "\r\n", "\n")
 	blocks := captionGap.Split(strings.TrimSpace(raw), -1)
 	offset := t.sharedOffset
+	headerOnly := false
 	if signature := strings.Fields(blocks[0]); len(signature) > 0 && signature[0] == "WEBVTT" {
 		var ok bool
 		offset, ok = t.offset(blocks[0])
 		if !ok {
 			return application.ErrVideoSource
 		}
-		if init {
-			t.shared, t.sharedOffset = true, offset
-		}
+		headerOnly = true
 		blocks = blocks[1:]
 	} else if init || !t.shared {
 		return application.ErrVideoSource
@@ -143,6 +143,7 @@ func (t *captionTrack) appendTo(out *bytes.Buffer, data []byte, init bool) error
 			continue
 		}
 		if loc := cueTimes.FindStringSubmatchIndex(block); loc != nil {
+			headerOnly = false
 			start, a := cueMillis(block[loc[2]:loc[3]])
 			end, b := cueMillis(block[loc[4]:loc[5]])
 			if !a || !b || end < start {
@@ -152,10 +153,16 @@ func (t *captionTrack) appendTo(out *bytes.Buffer, data []byte, init bool) error
 		} else if first, _, _ := strings.Cut(block, "\n"); first != "STYLE" && first != "REGION" && first != "NOTE" && !strings.HasPrefix(first, "NOTE ") && !strings.HasPrefix(first, "NOTE\t") {
 			return application.ErrVideoSource
 		}
-		if !t.seen[block] {
+		if out != nil && !t.seen[block] {
 			out.WriteString(block + "\n\n")
 			t.seen[block] = true
 		}
+	}
+	// A legacy queue kept the initialization segment itself but not its index.
+	// Its WEBVTT header and optional metadata, with no cues, establish the clock
+	// for later bare cue segments, even when only cached pieces are available.
+	if init || t.legacyLayout && headerOnly {
+		t.shared, t.sharedOffset = true, offset
 	}
 	return nil
 }
@@ -175,7 +182,23 @@ func (w captionStream) Write(b []byte) (int, error) {
 	return n, err
 }
 
-func (p *mediaPieces) fetchCaption(ctx context.Context, client *http.Client, address, name string, w http.ResponseWriter, completed int64, headers []int, part int) (int64, error) {
+func readCaptionPiece(path string) ([]byte, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, downloadDirectoryError(err)
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, maxCaptionSegment+1))
+	if err != nil {
+		return nil, downloadDirectoryError(err)
+	}
+	if len(data) > maxCaptionSegment {
+		return nil, application.ErrVideoSource
+	}
+	return data, nil
+}
+
+func (p *mediaPieces) fetchCaption(ctx context.Context, client *http.Client, address, name string, w http.ResponseWriter, completed int64, track *captionTrack, init bool) (int64, error) {
 	resp, err := openMediaSource(ctx, client, address)
 	if err != nil {
 		return 0, err
@@ -193,9 +216,7 @@ func (p *mediaPieces) fetchCaption(ctx context.Context, client *http.Client, add
 	if completed+n > maxCaptionTrack {
 		return 0, application.ErrVideoSource
 	}
-	index, init := slices.BinarySearch(headers, part)
-	track := captionTrack{shared: index > 0, seen: map[string]bool{}}
-	if err := track.appendTo(&bytes.Buffer{}, data, init); err != nil {
+	if err := track.appendTo(nil, data, init); err != nil {
 		return 0, err
 	}
 	if err := savePieceVersion(name, responseVersion(resp)); err != nil {
@@ -213,14 +234,14 @@ func publishCaptions(ctx context.Context, j *mediaJob) (string, error) {
 	}
 	var out bytes.Buffer
 	out.WriteString("WEBVTT\n\n")
-	track := captionTrack{seen: map[string]bool{}}
+	track := captionTrack{legacyLayout: j.spec.Media.CaptionHeaders == nil, seen: map[string]bool{}}
 	for i := range j.spec.Media.Tracks[0] {
 		if err := ctx.Err(); err != nil {
 			return "", err
 		}
-		data, err := os.ReadFile(j.pieces.path(0, i))
+		data, err := readCaptionPiece(j.pieces.path(0, i))
 		if err != nil {
-			return "", downloadDirectoryError(err)
+			return "", err
 		}
 		_, init := slices.BinarySearch(j.spec.Media.CaptionHeaders, i)
 		if err := track.appendTo(&out, data, init); err != nil {
