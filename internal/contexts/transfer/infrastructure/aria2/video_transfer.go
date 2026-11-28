@@ -339,16 +339,23 @@ func (g *mediaJobs) observe(all []application.Observation) []application.Observa
 		if found {
 			o = all[i]
 		}
-		ready := filepath.Join(j.dir, "ready")
-		if !j.checking && o.Status == "complete" && j.result == nil && j.done == nil {
-			if _, e := os.Stat(ready); errors.Is(e, os.ErrNotExist) {
-				// Older versions stored a multipart body in ready. New transfers
-				// have independently committed pieces and need only a completion marker.
-				if e = os.WriteFile(ready, nil, 0600); e != nil {
-					j.result = &application.Observation{ID: id, Status: "error", Failure: string(application.ErrVideoMerge)}
-				} else {
-					_ = os.Remove(filepath.Join(j.dir, "incoming"))
+		ready := false
+		if !j.checking && j.result == nil {
+			marker := filepath.Join(j.dir, "ready")
+			_, err := os.Stat(marker)
+			if o.Status == "complete" {
+				// aria2 completed the private input. Only publication completes the public task.
+				o.Status = "active"
+				if errors.Is(err, os.ErrNotExist) && j.done == nil {
+					err = os.WriteFile(marker, nil, 0600)
+					if err == nil {
+						_ = os.Remove(filepath.Join(j.dir, "incoming"))
+					}
 				}
+			}
+			ready = err == nil
+			if !ready && !errors.Is(err, os.ErrNotExist) {
+				j.result = &application.Observation{ID: id, Name: j.spec.OutputName, Status: "error", Failure: string(application.CodeOf(downloadDirectoryError(err))), Error: err.Error()}
 			}
 		}
 		if j.pieces != nil && !o.Merging && o.Status != "complete" {
@@ -363,7 +370,7 @@ func (g *mediaJobs) observe(all []application.Observation) []application.Observa
 			}
 		} else if j.result != nil {
 			o = *j.result
-		} else if _, err := os.Stat(ready); err == nil {
+		} else if ready {
 			if j.paused {
 				o.Status = "paused"
 			} else if j.awaitingName {
