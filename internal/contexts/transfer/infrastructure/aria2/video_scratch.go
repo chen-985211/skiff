@@ -13,10 +13,14 @@ import (
 
 // A mux may exceed the free space on the cache volume. Keep it beside its
 // destination and durably record ownership before the first output byte.
-type targetScratch struct{ Directory, Token string }
+type targetScratch struct{ Directory, DirectoryID, Token string }
 
 func createTargetScratch(j *mediaJob) (*os.File, error) {
-	s := targetScratch{Directory: j.spec.Directory, Token: rand.Text()}
+	id, err := directoryIdentity(j.spec.Directory)
+	if err != nil {
+		return nil, err
+	}
+	s := targetScratch{Directory: j.spec.Directory, DirectoryID: id, Token: rand.Text()}
 	data, err := json.Marshal(s)
 	if err != nil {
 		return nil, err
@@ -47,9 +51,6 @@ func cleanTargetScratch(cache string) error {
 	if json.Unmarshal(data, &s) != nil || !filepath.IsAbs(s.Directory) || !receiptName(s.Token) || strings.ContainsAny(s.Token, "/\\") {
 		return fs.ErrInvalid
 	}
-	if _, err := os.Stat(s.Directory); err != nil {
-		return err
-	}
 	if err := s.remove(); err != nil {
 		return err
 	}
@@ -57,16 +58,29 @@ func cleanTargetScratch(cache string) error {
 }
 
 func (s targetScratch) remove() error {
+	id, err := directoryIdentity(s.Directory)
+	if err != nil {
+		return err
+	}
+	var changed error
+	if id != s.DirectoryID {
+		changed = &os.PathError{Op: "locate original scratch directory", Path: s.Directory, Err: fs.ErrNotExist}
+	}
 	dir := filepath.Join(s.Directory, ".skiff-work-"+s.Token)
 	info, err := os.Lstat(dir)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil
+		// An empty mount point does not prove the original spool is gone.
+		return changed
+	}
+	// Older journals identify an existing scratch directory solely by its token.
+	if s.DirectoryID == "" {
+		changed = nil
 	}
 	if err != nil {
 		return err
 	}
 	if !info.IsDir() {
-		return nil
+		return changed
 	}
 	root, err := os.OpenRoot(dir)
 	if err != nil {
@@ -75,13 +89,13 @@ func (s targetScratch) remove() error {
 	defer root.Close()
 	owner, err := root.ReadFile("owner")
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil
+		return changed
 	}
 	if err != nil {
 		return err
 	}
 	if string(owner) != s.Token {
-		return nil
+		return changed
 	}
 	if err := root.Remove("payload"); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err

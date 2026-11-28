@@ -15,7 +15,7 @@ func TestRemoveRecoversOnlyOwnedMuxScratch(t *testing.T) {
 	const id = "00000000000000af"
 	dir := t.TempDir()
 	cache := filepath.Join(state, "media", id)
-	for _, mode := range []string{"owned", "unrelated marker", "unrelated contents"} {
+	for _, mode := range []string{"owned", "unrelated marker", "unrelated contents", "directory swapped"} {
 		t.Run(mode, func(t *testing.T) {
 			token := "an-owned-random-token"
 			work := filepath.Join(dir, ".skiff-work-"+token)
@@ -45,11 +45,28 @@ func TestRemoveRecoversOnlyOwnedMuxScratch(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			if mode == "directory swapped" {
+				if err := os.Rename(dir, dir+"-original"); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Mkdir(dir, 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := client.DiscardMedia(id); err == nil {
+					t.Error("acknowledged cleanup on another directory")
+				}
+				if err := os.Remove(dir); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Rename(dir+"-original", dir); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if err := client.DiscardMedia(id); err != nil {
 				t.Fatal(err)
 			}
 			switch mode {
-			case "owned":
+			case "owned", "directory swapped":
 				if _, err := os.Stat(work); !os.IsNotExist(err) {
 					t.Fatal("left the old destination spool", err)
 				}
