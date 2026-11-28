@@ -92,6 +92,12 @@ func (in downloadInput) duplicate(queued []domain.Record, ownerAlreadyQueued boo
 	}
 	suffix := strings.TrimPrefix(in.name, in.stem)
 	for _, r := range queued {
+		if in.subtitleTarget != "" {
+			if (r.SubtitleFor == in.subtitleFor || r.SubtitleFor == "") && (r.OutputName == in.subtitleTarget || r.SubtitleTarget == in.subtitleTarget) {
+				return true
+			}
+			continue
+		}
 		// Older sidecars have only their reserved disk name to identify the pair.
 		if r.SubtitleFor == in.subtitleFor && strings.HasSuffix(r.OutputName, suffix) ||
 			ownerAlreadyQueued && r.SubtitleFor == "" && r.OutputName == in.name {

@@ -66,11 +66,13 @@ func TestSubtitleRecoveryBindsToItsOwnCopyOfVideo(t *testing.T) {
 	other := owner
 	other.ID, other.Name, other.OutputName, other.Status = "second", "Talk.2.mp4", "Talk.2.mp4", domain.Paused
 	sub := domain.Record{ID: "failed", URL: "https://example.test/old.m3u8", Media: &domain.MediaPlan{WebVTT: true}, SubtitleFor: owner.URL, PageMedia: true, Name: "Talk.en.vtt", Directory: dir, Status: domain.Failed, Failure: domain.SourceChanged}
-	repo := &fakeRepo{state: application.State{Tasks: []domain.Record{owner, sub, other}}}
+	otherCaption := sub
+	otherCaption.ID, otherCaption.URL, otherCaption.Name, otherCaption.OutputName, otherCaption.Status = "second-sub", "https://example.test/fresh.vtt", "Talk.2.en.vtt", "Talk.2.en.vtt", domain.Paused
+	repo := &fakeRepo{state: application.State{Tasks: []domain.Record{owner, sub, other, otherCaption}}}
 	f := &fakeEngine{}
 	svc := service(t, f, repo)
-	if _, err := svc.RecoverSubtitles(t.Context(), sub.ID, []application.VideoSubtitle{{URL: "https://example.test/fresh.vtt", Language: "en", Extension: "vtt"}}, dir, 0, application.NetworkSettings{}); err != nil {
-		t.Fatal(err)
+	if got, err := svc.RecoverSubtitles(t.Context(), sub.ID, []application.VideoSubtitle{{URL: "https://example.test/fresh.vtt", Language: "en", Extension: "vtt"}}, dir, 0, application.NetworkSettings{}); err != nil || got.Added != 1 {
+		t.Fatal(got, err)
 	}
 	if got := f.enqueued[len(f.enqueued)-1].OutputName; got != "Talk.en.vtt" {
 		t.Fatalf("attached recovery to another active copy: %s", got)

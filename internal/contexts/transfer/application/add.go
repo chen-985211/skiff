@@ -50,6 +50,7 @@ type AddOptions struct {
 type downloadInput struct {
 	url, name                string
 	stem, group, subtitleFor string
+	subtitleTarget           string
 	plan                     *MediaPlan
 }
 
@@ -170,6 +171,9 @@ func (s *Service) queueDownloads(ctx context.Context, inputs []downloadInput, re
 		task = domain.NewTask(s.nextID(), input.url, directory)
 		if input.group != "" {
 			task.SetMedia(input.plan, input.subtitleFor)
+			if input.subtitleTarget != "" {
+				task.SetSubtitleTarget(input.subtitleTarget)
+			}
 		}
 		task.SetBrowserRequestID(opts.browserID)
 		task.SetMirrors(mirrors, sources[i].Digest)

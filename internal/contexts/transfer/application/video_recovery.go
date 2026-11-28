@@ -139,6 +139,7 @@ func (s *Service) bindRecoveredSubtitles(id string, inputs []downloadInput) erro
 		for i := range inputs {
 			in := &inputs[i]
 			in.name = recovery.subtitleStem + in.name
+			in.subtitleTarget = in.name
 			in.stem = recovery.subtitleStem
 			in.group, in.subtitleFor = recovery.SubtitleFor, recovery.SubtitleFor
 		}

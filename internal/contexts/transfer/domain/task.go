@@ -71,6 +71,7 @@ type SeedPolicy struct {
 }
 
 type Record struct {
+	SubtitleTarget                string          `json:",omitempty"`
 	RemovalPending                bool            `json:",omitempty"`
 	PageMedia                     bool            `json:",omitempty"`
 	SubtitleFor                   string          `json:",omitempty"`
