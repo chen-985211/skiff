@@ -1,6 +1,7 @@
 package aria2
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -57,11 +58,57 @@ func verifyManifest(ctx context.Context, client *http.Client, m domain.MediaMani
 	return nil
 }
 
-func verifyPiece(ctx context.Context, client *http.Client, v domain.SourceVersion) error {
+type cachedPieceCheck struct {
+	address, path string
+	version       domain.SourceVersion
+}
+
+// Older tasks can have neither a manifest snapshot nor any validators.
+// Compare their actual bytes before adopting the current representation.
+func (p cachedPieceCheck) compareContents(ctx context.Context, client *http.Client) error {
+	file, err := os.Open(p.path)
+	if err != nil {
+		return downloadDirectoryError(err)
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return downloadDirectoryError(err)
+	}
+	resp, err := openMediaSource(ctx, client, p.address)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.ContentLength >= 0 && resp.ContentLength != info.Size() {
+		return domain.ErrorCode(domain.SourceChanged)
+	}
+	local, remote := sha256.New(), sha256.New()
+	if _, err := io.Copy(local, cancellableReader{file, ctx}); err != nil {
+		return downloadDirectoryError(err)
+	}
+	n, err := io.Copy(remote, io.LimitReader(resp.Body, info.Size()+1))
+	if err != nil {
+		return err
+	}
+	if n != info.Size() || !bytes.Equal(local.Sum(nil), remote.Sum(nil)) {
+		return domain.ErrorCode(domain.SourceChanged)
+	}
+	if err := savePieceVersion(p.path, responseVersion(resp)); err != nil {
+		return downloadDirectoryError(err)
+	}
+	return nil
+}
+
+func (p cachedPieceCheck) verify(ctx context.Context, client *http.Client) error {
+	v := p.version
+	if !v.Verified() {
+		return p.compareContents(ctx, client)
+	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	for _, method := range []string{http.MethodHead, http.MethodGet} {
-		req, err := http.NewRequestWithContext(ctx, method, v.Resource, nil)
+		req, err := http.NewRequestWithContext(ctx, method, p.address, nil)
 		if err != nil {
 			return application.ErrVideoSource
 		}
@@ -111,7 +158,7 @@ func (p *mediaPieces) verifyResume(ctx context.Context, client *http.Client, pla
 			return err
 		}
 	}
-	var checks []domain.SourceVersion
+	var checks []cachedPieceCheck
 	for i, urls := range plan.Tracks[:track+1] {
 		if i == track {
 			urls = urls[:part]
@@ -120,24 +167,26 @@ func (p *mediaPieces) verifyResume(ctx context.Context, client *http.Client, pla
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			b, err := os.ReadFile(p.path(i, k) + ".version")
+			check := cachedPieceCheck{address: address, path: p.path(i, k)}
+			b, err := os.ReadFile(check.path + ".version")
 			if errors.Is(err, os.ErrNotExist) {
+				if len(plan.Manifests) == 0 {
+					checks = append(checks, check)
+				}
 				continue
 			}
 			if err != nil {
 				return downloadDirectoryError(err)
 			}
-			var v domain.SourceVersion
-			if json.Unmarshal(b, &v) != nil || !v.Verified() {
+			if json.Unmarshal(b, &check.version) != nil || !check.version.Verified() {
 				return domain.ErrorCode(domain.CheckpointUnverified)
 			}
-			v.Resource = address
-			checks = append(checks, v)
+			checks = append(checks, check)
 		}
 	}
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
-	jobs := make(chan domain.SourceVersion, len(checks))
+	jobs := make(chan cachedPieceCheck, len(checks))
 	for _, v := range checks {
 		jobs <- v
 	}
@@ -149,7 +198,7 @@ func (p *mediaPieces) verifyResume(ctx context.Context, client *http.Client, pla
 				if ctx.Err() != nil {
 					return
 				}
-				if err := verifyPiece(ctx, client, v); err != nil {
+				if err := v.verify(ctx, client); err != nil {
 					cancel(err)
 					return
 				}
