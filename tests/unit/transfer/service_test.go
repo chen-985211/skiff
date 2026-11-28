@@ -319,3 +319,49 @@ func TestMirrorFallbackRetainsSpecificSourceFailures(t *testing.T) {
 		})
 	}
 }
+
+type removingMediaEngine struct {
+	fakeEngine
+	cache      map[string]bool
+	cleanupErr error
+}
+
+func (e *removingMediaEngine) DiscardMedia(id string) error {
+	if e.cleanupErr == nil {
+		delete(e.cache, id)
+	}
+	return e.cleanupErr
+}
+
+func TestMediaRemovalRetainsRetryWhenSaveOrCleanupFails(t *testing.T) {
+	for _, failure := range []string{"save", "cleanup"} {
+		t.Run(failure, func(t *testing.T) {
+			dir := t.TempDir()
+			r := domain.Record{ID: "failed", URL: "https://example.test/playlist.m3u8", Directory: dir, Status: domain.Failed, Media: &domain.MediaPlan{}}
+			repo := &fakeRepo{state: application.State{Tasks: []domain.Record{r}}}
+			engine := &removingMediaEngine{cache: map[string]bool{r.ID: true}}
+			s := application.New(engine, repo, dir, func() string { return "unused" })
+			if err := s.Open(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if failure == "save" {
+				repo.saveErr = errors.New("queue volume full")
+			} else {
+				engine.cleanupErr = errors.New("cache temporarily busy")
+			}
+			if err := s.Execute(t.Context(), r.ID, application.Remove); err == nil {
+				t.Fatal("remove unexpectedly succeeded")
+			}
+			if got := s.Snapshot().Tasks; len(got) != 1 || got[0].ID != r.ID {
+				t.Fatalf("no task left for retry, cache still present: %v", engine.cache[r.ID])
+			}
+			repo.saveErr, engine.cleanupErr = nil, nil
+			if err := s.Execute(t.Context(), r.ID, application.Remove); err != nil {
+				t.Fatal(err)
+			}
+			if len(engine.cache) != 0 || len(repo.state.Tasks) != 0 || len(s.Snapshot().Tasks) != 0 {
+				t.Fatal("retry left the queue or cache behind")
+			}
+		})
+	}
+}

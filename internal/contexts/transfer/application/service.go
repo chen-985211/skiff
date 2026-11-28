@@ -314,6 +314,9 @@ func (s *Service) execute(ctx context.Context, index int, command Command) error
 		task.Mark(domain.Paused, "")
 		return s.persist(ctx)
 	}
+	if command == Remove {
+		return s.removeTask(ctx, index)
+	}
 	if command == Prioritize {
 		return s.engine.Execute(ctx, id, Prioritize)
 	}
@@ -379,18 +382,37 @@ func (s *Service) execute(ctx context.Context, index int, command Command) error
 			task.Mark(domain.Paused, "")
 		case Resume:
 			task.Mark(domain.Waiting, "")
-		case Remove:
-			delete(s.networkWait, id)
-			s.tasks = slices.Delete(s.tasks, index, index+1)
 		}
 	}
-	if err := s.persist(ctx); err != nil {
+	return s.persist(ctx)
+}
+
+// Keep the record addressable until both the private cache and durable queue
+// have been updated. Removing an already-stopped engine entry is idempotent.
+func (s *Service) removeTask(ctx context.Context, index int) error {
+	task := s.tasks[index]
+	r := task.Record()
+	if err := s.engine.Execute(ctx, r.ID, Remove); err != nil {
 		return err
 	}
-	if command == Remove && r.Media != nil {
+	delete(s.networkWait, r.ID)
+	if r.Media != nil {
 		if cache, ok := s.engine.(interface{ DiscardMedia(string) error }); ok {
-			return cache.DiscardMedia(id)
+			if err := cache.DiscardMedia(r.ID); err != nil {
+				if r.Status != domain.Complete && r.Status != domain.Failed {
+					s.tasks[index].MarkFailure(ErrDirectoryUnavailable, err.Error())
+				}
+				return errors.Join(Wrap(ErrDirectoryUnavailable, err), s.persist(ctx))
+			}
 		}
+	}
+	s.tasks = slices.Delete(s.tasks, index, index+1)
+	if err := s.persist(ctx); err != nil {
+		if r.Status != domain.Complete && r.Status != domain.Failed {
+			task.MarkFailure(ErrSaveQueue, err.Error())
+		}
+		s.tasks = slices.Insert(s.tasks, index, task)
+		return err
 	}
 	return nil
 }
