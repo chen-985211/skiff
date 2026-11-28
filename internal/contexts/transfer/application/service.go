@@ -263,6 +263,9 @@ func (s *Service) Open(ctx context.Context) error {
 			}
 			delete(found, r.ID)
 		}
+		if r.Status == domain.Paused && r.DetachedPause {
+			continue
+		}
 		if o, ok := found[r.ID]; ok {
 			if o.Status != "complete" && o.Status != "error" {
 				if err := s.engine.SetDownloadLimit(ctx, r.ID, r.DownloadLimit); err != nil {
@@ -340,12 +343,15 @@ func (s *Service) execute(ctx context.Context, index int, command Command) error
 	r := task.Record()
 	id := r.ID
 	if r.Status == domain.WaitingNetwork && command == Pause {
-		// Materialize a paused engine entry so a later manual resume uses the same checkpoint.
-		if err := s.enqueue(ctx, transferSpec(r, true)); err != nil {
+		s.forgetNetworkWait(id)
+		task.PauseDetached()
+		return s.persist(ctx)
+	}
+	if command == Resume && r.DetachedPause {
+		if err := s.enqueue(ctx, transferSpec(r, false)); err != nil {
 			return err
 		}
-		s.forgetNetworkWait(id)
-		task.Mark(domain.Paused, "")
+		task.Mark(domain.Waiting, "")
 		return s.persist(ctx)
 	}
 	if command == Remove {

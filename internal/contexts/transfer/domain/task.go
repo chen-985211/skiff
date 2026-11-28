@@ -71,6 +71,7 @@ type SeedPolicy struct {
 }
 
 type Record struct {
+	DetachedPause                 bool            `json:",omitempty"`
 	MediaPage                     string          `json:",omitempty"`
 	SubtitleTarget                string          `json:",omitempty"`
 	RemovalPending                bool            `json:",omitempty"`
@@ -140,6 +141,9 @@ func (t *Task) Observe(o Observation) {
 		return
 	}
 	t.record.Status, t.record.Error, t.record.Failure = o.Status, o.Error, o.Failure
+	if o.Status != Paused {
+		t.record.DetachedPause = false
+	}
 	t.record.Total, t.record.Completed, t.record.Speed = max(0, o.Total), max(0, o.Completed), max(0, o.Speed)
 	t.mergeProgress = o.MergeProgress
 	t.merging = o.Merging && o.Status == Active
@@ -161,6 +165,12 @@ func (t *Task) Observe(o Observation) {
 func (t *Task) Mark(status Status, detail string) {
 	o := t.record
 	t.Observe(Observation{Status: status, Total: o.Total, Completed: o.Completed, Name: o.Name, Path: o.Path, Error: detail})
+}
+
+// PauseDetached records a manual pause after an interrupted engine transfer was removed.
+func (t *Task) PauseDetached() {
+	t.Mark(Paused, "")
+	t.record.DetachedPause = true
 }
 
 func (t *Task) MarkFailure(code ErrorCode, detail string) {

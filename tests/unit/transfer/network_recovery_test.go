@@ -46,7 +46,10 @@ func TestUserActionSupersedesInFlightNetworkProbe(t *testing.T) {
 				refreshed := make(chan error, 1)
 				go func() { refreshed <- s.Refresh(t.Context()) }()
 				<-e.probing
+				e.addErr = application.ErrDirectoryUnavailable
 				if err := s.Execute(t.Context(), "transfer", cmd); err != nil {
+					close(e.online)
+					<-refreshed
 					t.Fatal(err)
 				}
 				close(e.online)
@@ -57,8 +60,21 @@ func TestUserActionSupersedesInFlightNetworkProbe(t *testing.T) {
 					if len(e.enqueued) != 1 || len(repo.state.Tasks) != 0 {
 						t.Fatal("probe revived a removed task")
 					}
-				} else if len(e.enqueued) != 2 || !e.enqueued[1].Paused || repo.state.Tasks[0].Status != domain.Paused {
-					t.Fatal("probe resumed a manually paused task")
+				} else {
+					if len(e.enqueued) != 1 || repo.state.Tasks[0].Status != domain.Paused {
+						t.Fatal("pausing offline unexpectedly enqueued the task")
+					}
+					if err := s.Execute(t.Context(), "transfer", application.Resume); err == nil || !s.Snapshot().Tasks[0].CanResume {
+						t.Fatal("failed manual resume lost paused intent", err)
+					}
+					s = application.New(e, repo, t.TempDir(), nil)
+					if err := s.Open(t.Context()); err != nil || !s.Snapshot().Tasks[0].CanResume {
+						t.Fatal("reopening while offline lost the pause", err)
+					}
+					e.addErr = nil
+					if err := s.Execute(t.Context(), "transfer", application.Resume); err != nil || len(e.enqueued) != 3 || e.enqueued[2].Paused {
+						t.Fatal("manual resume did not reattach the checkpoint", err, e.enqueued)
+					}
 				}
 			})
 		})
