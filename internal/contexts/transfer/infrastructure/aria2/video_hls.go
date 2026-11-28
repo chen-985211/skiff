@@ -26,6 +26,7 @@ type rendition struct {
 	url, group string
 	height     int
 	audioOnly  bool
+	inferAudio bool
 }
 
 func onlyAudioCodecs(codecs string) bool {
@@ -42,6 +43,17 @@ func onlyAudioCodecs(codecs string) bool {
 
 func hlsAudioFormat(address string, parts []string) application.VideoFormat {
 	return application.VideoFormat{URL: address, Extension: "m4a", AudioOnly: true, Plan: &application.MediaPlan{Tracks: [][]string{parts}, AudioOnly: true}}
+}
+
+func audioSegments(parts []string) bool {
+	for _, part := range parts {
+		switch application.MediaExtension(part) {
+		case "aac", "mp3", "m4a", "ac3", "ec3", "eac3":
+		default:
+			return false
+		}
+	}
+	return len(parts) > 0
 }
 
 func (m mediaPage) hls(ctx context.Context, address string, height int) ([]application.VideoFormat, int, []application.VideoSubtitle, error) {
@@ -81,7 +93,8 @@ func (m mediaPage) hls(ctx context.Context, address string, height int) ([]appli
 			v, _ := strconv.Atoi(h)
 			u := mediaURL(base, lines[i+1])
 			if u != "" && len(variants) < 64 {
-				variants = append(variants, rendition{url: u, group: a["AUDIO"], height: v, audioOnly: a["RESOLUTION"] == "" && a["VIDEO"] == "" && onlyAudioCodecs(a["CODECS"])})
+				unsized := a["RESOLUTION"] == "" && a["VIDEO"] == ""
+				variants = append(variants, rendition{url: u, group: a["AUDIO"], height: v, audioOnly: unsized && onlyAudioCodecs(a["CODECS"]), inferAudio: unsized && a["CODECS"] == ""})
 			}
 		}
 	}
@@ -89,6 +102,9 @@ func (m mediaPage) hls(ctx context.Context, address string, height int) ([]appli
 		pieces, dur, ok := hlsPieces(lines, base)
 		if !ok {
 			return nil, 0, nil, application.ErrVideoSource
+		}
+		if audioSegments(pieces) {
+			return []application.VideoFormat{hlsAudioFormat(address, pieces)}, dur, subs, nil
 		}
 		return []application.VideoFormat{{URL: address, Height: height, Extension: "mp4", Plan: &application.MediaPlan{Tracks: [][]string{pieces}}}}, dur, subs, nil
 	}
@@ -111,7 +127,7 @@ func (m mediaPage) hls(ctx context.Context, address string, height int) ([]appli
 		if len(parts) == 0 {
 			continue
 		}
-		if v.audioOnly {
+		if v.audioOnly || v.inferAudio && audioSegments(parts) {
 			if audioPieces[v.url] == nil {
 				result = append(result, hlsAudioFormat(v.url, parts))
 				audioPieces[v.url] = parts

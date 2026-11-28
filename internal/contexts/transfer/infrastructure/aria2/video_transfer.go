@@ -293,7 +293,7 @@ func mergeMedia(ctx context.Context, j *mediaJob) (string, error) {
 			return "", application.ErrVideoMerge
 		}
 		// Accept only self-contained media. Playlists inside a downloaded segment must not resolve local paths or make network requests.
-		args = append(args, "-protocol_whitelist", "file", "-format_whitelist", "mov,mpegts,aac,mp3,matroska,webm,ogg", "-i", name)
+		args = append(args, "-protocol_whitelist", "file", "-format_whitelist", "mov,mpegts,aac,ac3,eac3,mp3,matroska,webm,ogg", "-i", name)
 	}
 	if j.pieces == nil {
 		if _, e := mr.NextPart(); e != io.EOF {
