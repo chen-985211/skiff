@@ -21,9 +21,8 @@ type recoveryProbe struct {
 	wait   *networkWait
 }
 
-// Refresh drives recovery for this session. A stopped source can't monopolize the
-// queue lock or an engine slot while we wait for its network path to return.
-func (s *Service) recoverNetwork(ctx context.Context) error {
+// RecoverNetwork probes due sources outside the queue lock and engine slots.
+func (s *Service) RecoverNetwork(ctx context.Context) error {
 	s.mu.Lock()
 	if len(s.networkWait) == 0 {
 		s.mu.Unlock()

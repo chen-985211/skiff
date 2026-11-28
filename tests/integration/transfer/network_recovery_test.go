@@ -4,6 +4,7 @@ package transfer_test
 
 import (
 	"bytes"
+	"context"
 	"flag"
 	"fmt"
 	"net"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"skiff/internal/contexts/transfer/application"
+	"skiff/internal/contexts/transfer/infrastructure/aria2"
 )
 
 // Use -skiff.outage=10m to run the product acceptance scenario in wall-clock time.
@@ -289,5 +291,24 @@ func TestNetworkRecoveryCanStillUseAReachableMirror(t *testing.T) {
 	}
 	if _, err := os.Stat(active.Path + ".aria2"); err != nil {
 		t.Fatal("lost original checkpoint", err)
+	}
+}
+
+func TestSlowOnlineSourceCanPassRecoveryProbe(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-time.After(6 * time.Second):
+			http.ServeContent(w, r, "file", time.Time{}, bytes.NewReader([]byte("abcdefgh")))
+		}
+	}))
+	defer server.Close()
+	client := aria2.NewClient("", "")
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	ready, err := client.ProbeResume(ctx, application.TransferSpec{URL: server.URL}, 4, 8)
+	if err != nil || !ready {
+		t.Fatalf("online slow source was treated as offline: %t, %v", ready, err)
 	}
 }

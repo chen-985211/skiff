@@ -402,6 +402,14 @@ func apply(task *domain.Task, o Observation) {
 	task.Observe(domain.Observation{MergeProgress: o.MergeProgress, Merging: o.Merging, Seeding: o.Seeding, NextInQueue: o.NextInQueue, Connections: o.Connections, Status: domain.Status(o.Status), Name: o.Name, Path: o.Path, Error: o.Error, Failure: o.Failure, Total: o.Total, Completed: o.Completed, Speed: o.Speed})
 }
 func (s *Service) Refresh(ctx context.Context) error {
+	if err := s.RefreshTransfers(ctx); err != nil {
+		return err
+	}
+	return s.RecoverNetwork(ctx)
+}
+
+// RefreshTransfers updates the queue independently of potentially slow recovery probes.
+func (s *Service) RefreshTransfers(ctx context.Context) error {
 	s.mu.Lock()
 	rejected, err := s.refresh(ctx)
 	var fallbacks []domain.Record
@@ -418,9 +426,6 @@ func (s *Service) Refresh(ctx context.Context) error {
 				return err
 			}
 		}
-	}
-	if err == nil {
-		err = s.recoverNetwork(ctx)
 	}
 	if err != nil || len(rejected) == 0 {
 		return err

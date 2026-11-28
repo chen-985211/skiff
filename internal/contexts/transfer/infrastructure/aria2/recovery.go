@@ -20,7 +20,7 @@ import (
 // without writing to the partial file. aria2's checkpoint selects the actual
 // missing pieces, which need not form a contiguous suffix.
 func (c *Client) ProbeResume(ctx context.Context, s application.TransferSpec, completed, total int64) (bool, error) {
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	address := s.URL
 	if s.Media != nil && len(s.Media.Tracks) > 0 && len(s.Media.Tracks[0]) > 0 {
