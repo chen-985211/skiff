@@ -165,3 +165,47 @@ func TestHLSSubtitlePlaylistFollowsVideoTime(t *testing.T) {
 		t.Fatalf("invalid sidecar %q, %v", b, err)
 	}
 }
+
+func TestHLSStandaloneAudioVariant(t *testing.T) {
+	dir := t.TempDir()
+	mediaTool(t, "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440", "-t", "1", "-c:a", "aac", "-f", "hls", filepath.Join(dir, "audio.m3u8"))
+	master := "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=64000,CODECS=\"mp4a.40.2\"\naudio.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=300000,CODECS=\"avc1.4d401f,mp4a.40.2\"\nmixed.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=200000\nunknown.m3u8\n"
+	if err := os.WriteFile(filepath.Join(dir, "master.m3u8"), []byte(master), 0600); err != nil {
+		t.Fatal(err)
+	}
+	files := http.FileServer(http.Dir(dir))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/mixed.m3u8" || r.URL.Path == "/unknown.m3u8" {
+			fmt.Fprint(w, "#EXTM3U\n#EXTINF:1,\nvideo.ts\n#EXT-X-ENDLIST\n")
+			return
+		}
+		files.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+	s := downloadService(t)
+	vs, err := s.FindVideos(t.Context(), srv.URL+"/master.m3u8", application.NetworkSettings{})
+	if err != nil || len(vs) != 1 || len(vs[0].Formats) != 3 {
+		t.Fatalf("formats %v, %v", vs, err)
+	}
+	var audio application.VideoFormat
+	for _, f := range vs[0].Formats {
+		if f.URL == srv.URL+"/audio.m3u8" {
+			audio = f
+		} else if f.AudioOnly || f.Plan.AudioOnly || f.Extension != "mp4" {
+			t.Fatalf("misclassified a video variant: %+v", f)
+		}
+	}
+	if !audio.AudioOnly || audio.Extension != "m4a" || audio.Plan == nil || !audio.Plan.AudioOnly {
+		t.Fatalf("audio variant: %+v", audio)
+	}
+	if _, err := s.AddVideos(t.Context(), []application.VideoSelection{{Title: "Audio", Format: audio}}, s.Snapshot().Directory, 0, application.NetworkSettings{}); err != nil {
+		t.Fatal(err)
+	}
+	row := awaitTask(t, s, s.Snapshot().Tasks[0].ID, func(v application.TaskDTO) bool { return v.Status == "complete" || v.Status == "error" })
+	if row.Status != "complete" || filepath.Base(row.Path) != "Audio.m4a" {
+		t.Fatal(row)
+	}
+	if streams := mediaTool(t, "ffprobe", "-v", "error", "-show_entries", "stream=codec_type", "-of", "csv=p=0", row.Path); strings.TrimSpace(streams) != "audio" {
+		t.Fatalf("unexpected streams %q", streams)
+	}
+}

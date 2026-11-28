@@ -25,6 +25,23 @@ func hlsAttrs(line string) map[string]string {
 type rendition struct {
 	url, group string
 	height     int
+	audioOnly  bool
+}
+
+func onlyAudioCodecs(codecs string) bool {
+	for codec := range strings.SplitSeq(codecs, ",") {
+		name, _, _ := strings.Cut(strings.ToLower(strings.TrimSpace(codec)), ".")
+		switch name {
+		case "mp4a", "ac-3", "ec-3", "ac-4", "opus", "flac", "alac", "mp3":
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func hlsAudioFormat(address string, parts []string) application.VideoFormat {
+	return application.VideoFormat{URL: address, Extension: "m4a", AudioOnly: true, Plan: &application.MediaPlan{Tracks: [][]string{parts}, AudioOnly: true}}
 }
 
 func (m mediaPage) hls(ctx context.Context, address string, height int) ([]application.VideoFormat, int, []application.VideoSubtitle, error) {
@@ -64,7 +81,7 @@ func (m mediaPage) hls(ctx context.Context, address string, height int) ([]appli
 			v, _ := strconv.Atoi(h)
 			u := mediaURL(base, lines[i+1])
 			if u != "" && len(variants) < 64 {
-				variants = append(variants, rendition{u, a["AUDIO"], v})
+				variants = append(variants, rendition{url: u, group: a["AUDIO"], height: v, audioOnly: a["RESOLUTION"] == "" && a["VIDEO"] == "" && onlyAudioCodecs(a["CODECS"])})
 			}
 		}
 	}
@@ -94,6 +111,14 @@ func (m mediaPage) hls(ctx context.Context, address string, height int) ([]appli
 		if len(parts) == 0 {
 			continue
 		}
+		if v.audioOnly {
+			if audioPieces[v.url] == nil {
+				result = append(result, hlsAudioFormat(v.url, parts))
+				audioPieces[v.url] = parts
+			}
+			duration = max(duration, d)
+			continue
+		}
 		tracks := [][]string{parts}
 		if u := audios[v.group]; u != "" {
 			audio, exists := audioPieces[u]
@@ -101,7 +126,7 @@ func (m mediaPage) hls(ctx context.Context, address string, height int) ([]appli
 				audio, _ = get(u)
 				audioPieces[u] = audio
 				if len(audio) > 0 {
-					result = append(result, application.VideoFormat{URL: u, Extension: "m4a", AudioOnly: true, Plan: &application.MediaPlan{Tracks: [][]string{audio}, AudioOnly: true}})
+					result = append(result, hlsAudioFormat(u, audio))
 				}
 			}
 			if len(audio) == 0 {
