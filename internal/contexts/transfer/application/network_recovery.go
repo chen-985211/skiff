@@ -30,18 +30,24 @@ func (s *Service) recoverNetwork(ctx context.Context) error {
 		return nil
 	}
 	now := time.Now()
+	slots := 4
 	var probes []recoveryProbe
 	for _, task := range s.tasks {
 		r := task.Record()
 		wait := s.networkWait[r.ID]
-		if wait == nil || wait.probing || now.Before(wait.next) {
+		if wait == nil {
 			continue
 		}
-		wait.probing = true
-		probes = append(probes, recoveryProbe{r, wait})
-		if len(probes) == 4 {
-			break
+		if wait.probing {
+			slots--
+		} else if !now.Before(wait.next) {
+			probes = append(probes, recoveryProbe{r, wait})
 		}
+	}
+	slices.SortStableFunc(probes, func(a, b recoveryProbe) int { return a.wait.next.Compare(b.wait.next) })
+	probes = probes[:min(slots, len(probes))]
+	for _, probe := range probes {
+		probe.wait.probing = true
 	}
 	s.mu.Unlock()
 

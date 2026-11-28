@@ -2,6 +2,8 @@ package transfer_test
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -143,5 +145,46 @@ func TestRecoveryKeepsTemporarilyUnavailableMirrors(t *testing.T) {
 		delete(e.available, last)
 		e.available[first] = "expected"
 		switchSource(first)
+	})
+}
+
+type offlineQueueEngine struct{ fakeEngine }
+
+func (e *offlineQueueEngine) ProbeResume(_ context.Context, spec application.TransferSpec, _, _ int64) (bool, error) {
+	return spec.URL == "https://example.com/11", nil
+}
+
+func TestRecoveryProbesOldestWaitingSourcesFirst(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := &offlineQueueEngine{}
+		n := 0
+		s := application.New(e, &fakeRepo{}, t.TempDir(), func() string { n++; return fmt.Sprint(n) })
+		if err := s.Open(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		var urls []string
+		for i := range 12 {
+			urls = append(urls, fmt.Sprintf("https://example.com/%d", i))
+		}
+		if _, err := s.Add(t.Context(), strings.Join(urls, "\n"), s.Snapshot().Directory); err != nil {
+			t.Fatal(err)
+		}
+		for _, task := range s.Snapshot().Tasks {
+			e.observed = append(e.observed, application.Observation{ID: task.ID, Status: "error", NetworkInterrupted: true})
+		}
+		if err := s.Refresh(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		e.observed = nil
+		for range 3 {
+			// Every previously probed failure is eligible again by the next refresh.
+			time.Sleep(31 * time.Second)
+			if err := s.Refresh(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := s.Snapshot().Tasks[11]; got.Status != "waiting" || len(e.enqueued) != 13 {
+			t.Fatalf("reachable source starved: %s, %d enqueues", got.Status, len(e.enqueued))
+		}
 	})
 }
