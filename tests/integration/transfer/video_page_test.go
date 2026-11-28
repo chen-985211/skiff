@@ -14,6 +14,7 @@ import (
 	"skiff/internal/contexts/transfer/infrastructure/aria2"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -133,6 +134,41 @@ func TestSlowPostersDoNotConsumeVideoDiscovery(t *testing.T) {
 	vs, err := aria2.ReadVideos(ctx, srv.URL+"/page", application.NetworkSettings{})
 	if err != nil || len(vs) != 44 || vs[43].Formats[0].URL != srv.URL+"/v43.mp4" {
 		t.Fatalf("playable entries %d, %v", len(vs), err)
+	}
+}
+
+func TestSlowOptionalHLSSubtitleKeepsVideoAndOtherCaptions(t *testing.T) {
+	t.Parallel()
+	var videoRead atomic.Bool
+	mux := http.NewServeMux()
+	mux.HandleFunc("/master.m3u8", func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, "#EXTM3U\n#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"s\",LANGUAGE=\"fr\",URI=\"slow.m3u8\"\n#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"s\",LANGUAGE=\"en\",URI=\"en.m3u8\"\n#EXT-X-STREAM-INF:BANDWIDTH=500,SUBTITLES=\"s\"\nvideo.m3u8\n")
+	})
+	mux.HandleFunc("/video.m3u8", func(w http.ResponseWriter, _ *http.Request) {
+		videoRead.Store(true)
+		fmt.Fprint(w, "#EXTM3U\n#EXTINF:2,\nscene.ts\n#EXT-X-ENDLIST\n")
+	})
+	mux.HandleFunc("/slow.m3u8", func(w http.ResponseWriter, r *http.Request) {
+		if !videoRead.Load() {
+			t.Error("optional caption was fetched before the playable track")
+		}
+		<-r.Context().Done()
+	})
+	mux.HandleFunc("/en.m3u8", func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, "#EXTM3U\n#EXTINF:2,\nen.vtt\n#EXT-X-ENDLIST\n")
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 7*time.Second)
+	defer cancel()
+	source := srv.URL + "/master.m3u8"
+	vs, err := aria2.ReadVideos(ctx, source, application.NetworkSettings{})
+	if err != nil || len(vs) != 1 || len(vs[0].Formats) != 1 || len(vs[0].Subtitles) != 1 {
+		t.Fatalf("lost playable media or available captions: %+v, %v", vs, err)
+	}
+	sub := vs[0].Subtitles[0]
+	if sub.Language != "en" || sub.Plan == nil || sub.Plan.SourcePage != source || sub.Plan.Tracks[0][0] != srv.URL+"/en.vtt" {
+		t.Fatal("caption recovery plan", sub)
 	}
 }
 

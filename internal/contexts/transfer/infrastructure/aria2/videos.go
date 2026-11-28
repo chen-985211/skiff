@@ -229,11 +229,6 @@ func ReadVideos(parent context.Context, source string, network application.Netwo
 						f.Plan.SourcePage = source
 					}
 				}
-				for _, subtitle := range v.Subtitles {
-					if subtitle.Plan != nil {
-						subtitle.Plan.SourcePage = source
-					}
-				}
 			}
 		})
 	}
@@ -245,6 +240,7 @@ func ReadVideos(parent context.Context, source string, network application.Netwo
 		v.Target = v.Target || fallback.Target
 		v.Subtitles = append(v.Subtitles, fallback.Subtitles...)
 	}
+	m.loadHLSSubtitles(ctx, entries)
 	m.loadPosters(ctx, entries)
 	if parent.Err() != nil || (ctx.Err() != nil && len(entries) == 0) {
 		return nil, application.Wrap(application.ErrAttachmentPageRead, ctx.Err())
@@ -267,6 +263,9 @@ func ReadVideos(parent context.Context, source string, network application.Netwo
 		}
 		for j := range v.Subtitles {
 			v.Subtitles[j].SourcePage = source
+			if plan := v.Subtitles[j].Plan; plan != nil {
+				plan.SourcePage = source
+			}
 		}
 		v.Target = v.Target || i+1 == pos
 		videos = append(videos, v.PageVideo)

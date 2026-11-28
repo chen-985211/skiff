@@ -91,7 +91,7 @@ func (m mediaPage) hls(ctx context.Context, address string, height int) ([]appli
 				audios[a["GROUP-ID"]] = u
 			}
 			if a["TYPE"] == "SUBTITLES" && len(subs) < 64 {
-				if sub, ok := m.hlsSubtitle(ctx, u, a); ok {
+				if sub, ok := hlsSubtitle(u, a); ok {
 					subs = append(subs, sub)
 				}
 			}

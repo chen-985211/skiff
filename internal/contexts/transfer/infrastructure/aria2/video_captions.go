@@ -14,11 +14,13 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"skiff/internal/contexts/transfer/application"
 )
 
-func (m mediaPage) hlsSubtitle(ctx context.Context, u string, attrs map[string]string) (application.VideoSubtitle, bool) {
+func hlsSubtitle(u string, attrs map[string]string) (application.VideoSubtitle, bool) {
 	language := attrs["LANGUAGE"]
 	if language == "" {
 		language = "und"
@@ -28,23 +30,53 @@ func (m mediaPage) hlsSubtitle(ctx context.Context, u string, attrs map[string]s
 		label = language
 	}
 	s := application.VideoSubtitle{URL: u, Language: language, Label: label, Extension: application.MediaExtension(u)}
-	switch s.Extension {
-	case "vtt", "srt":
-		return s, true
-	case "m3u8":
-		data, base, manifest, err := m.manifest(ctx, u)
-		if err != nil {
-			return s, false
+	return s, s.Extension == "vtt" || s.Extension == "srt" || s.Extension == "m3u8"
+}
+
+// Resolve optional caption playlists only after finding all playable formats.
+// Use one time budget for the page and keep successful tracks in source order.
+func (m mediaPage) loadHLSSubtitles(ctx context.Context, entries []videoEntry) {
+	var pending []*application.VideoSubtitle
+	for i := range entries {
+		for j := range entries[i].Subtitles {
+			sub := &entries[i].Subtitles[j]
+			if sub.Extension == "m3u8" {
+				pending = append(pending, sub)
+			}
 		}
-		pieces, headers, _, ok := hlsPieces(strings.Split(string(data), "\n"), base)
-		if !ok {
-			return s, false
-		}
-		s.Extension = "vtt"
-		s.Plan = &application.MediaPlan{WebVTT: true, CaptionHeaders: headers, Tracks: [][]string{pieces}, Manifests: []domain.MediaManifest{manifest}}
-		return s, true
 	}
-	return s, false
+	if len(pending) == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	jobs := make(chan *application.VideoSubtitle, len(pending))
+	for _, sub := range pending {
+		jobs <- sub
+	}
+	close(jobs)
+	var workers sync.WaitGroup
+	for range min(4, len(pending)) {
+		workers.Go(func() {
+			for sub := range jobs {
+				if ctx.Err() != nil {
+					return
+				}
+				data, base, manifest, err := m.manifest(ctx, sub.URL)
+				if err != nil {
+					continue
+				}
+				if pieces, headers, _, ok := hlsPieces(strings.Split(string(data), "\n"), base); ok {
+					sub.Extension = "vtt"
+					sub.Plan = &application.MediaPlan{WebVTT: true, CaptionHeaders: headers, Tracks: [][]string{pieces}, Manifests: []domain.MediaManifest{manifest}}
+				}
+			}
+		})
+	}
+	workers.Wait()
+	for i := range entries {
+		entries[i].Subtitles = slices.DeleteFunc(entries[i].Subtitles, func(sub application.VideoSubtitle) bool { return sub.Extension == "m3u8" })
+	}
 }
 
 var cueTimes = regexp.MustCompile(`(?m)^((?:[0-9]{2,}:)?[0-9]{2}:[0-9]{2}\.[0-9]{3})[ \t]+-->[ \t]+((?:[0-9]{2,}:)?[0-9]{2}:[0-9]{2}\.[0-9]{3})([ \t][^\n]*)?$`)
