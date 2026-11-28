@@ -112,13 +112,13 @@ type Record struct {
 	OutputName                    string
 }
 type Task struct {
-	merging           bool
-	mergeProgress     float64
-	seeding           bool
-	record            Record
-	connections       int
-	nextInQueue       bool
-	awaitingVideoName bool
+	merging         bool
+	mergeProgress   float64
+	seeding         bool
+	record          Record
+	connections     int
+	nextInQueue     bool
+	inDownloadQueue bool
 }
 
 type Observation struct {
@@ -154,7 +154,7 @@ func (t *Task) Observe(o Observation) {
 	t.merging = o.Merging && o.Status == Active
 	t.seeding = o.Seeding && o.Status == Active
 	t.nextInQueue = o.Status == Waiting && o.NextInQueue
-	t.awaitingVideoName = o.Status == Waiting && o.AwaitingVideoName
+	t.inDownloadQueue = o.Status == Waiting && !o.AwaitingVideoName
 	t.connections = max(0, o.Connections)
 	if o.Status != Active {
 		t.connections = 0
@@ -171,6 +171,8 @@ func (t *Task) Observe(o Observation) {
 func (t *Task) Mark(status Status, detail string) {
 	o := t.record
 	t.Observe(Observation{Status: status, Total: o.Total, Completed: o.Completed, Name: o.Name, Path: o.Path, Error: detail})
+	// A local pause/resume transition does not confirm an engine queue position.
+	t.inDownloadQueue = false
 }
 
 // PauseDetached records a manual pause after an interrupted engine transfer was removed.
@@ -262,7 +264,7 @@ func (t Task) Allows(command Command) bool {
 	}
 	switch command {
 	case Prioritize:
-		return t.record.Status == Waiting && !t.nextInQueue && !t.awaitingVideoName
+		return t.record.Status == Waiting && !t.nextInQueue && (t.record.SubtitleOwnerID == "" || t.inDownloadQueue)
 	case Remove:
 		return true
 	case Pause:

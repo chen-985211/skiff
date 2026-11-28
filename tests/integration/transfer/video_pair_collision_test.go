@@ -91,6 +91,21 @@ func TestLateVideoCollisionKeepsEarlySubtitlesWithTheirMovie(t *testing.T) {
 			if early.CanPrioritize {
 				t.Error("ready subtitle offered an engine queue operation")
 			}
+			if kind == "direct subtitles" {
+				if err := s.Execute(t.Context(), early.ID, application.Pause); err != nil {
+					t.Fatal(err)
+				}
+				if err := s.Execute(t.Context(), early.ID, application.Resume); err != nil {
+					t.Fatal(err)
+				}
+				current := s.Snapshot().Tasks[len(submitted)-1]
+				if current.CanPrioritize {
+					t.Error("resume offered queue priority before the next poll")
+				}
+				if err := s.Execute(t.Context(), early.ID, application.Prioritize); err != application.ErrCommandUnavailable {
+					t.Fatalf("non-queue operation reached the engine: %v", err)
+				}
+			}
 			if early.Status == "complete" {
 				t.Fatal("published the sidecar before the owner had a final filename")
 			}
