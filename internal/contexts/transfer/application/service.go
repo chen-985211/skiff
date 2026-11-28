@@ -123,6 +123,7 @@ type Snapshot struct {
 // Service is the single serialized entry point for download intent and progress.
 // Call it from workers, never from the UI thread.
 type Service struct {
+	probeCount         int
 	networkWait        map[string]*networkWait
 	readAttachments    AttachmentReader
 	readVideos         VideoReader
@@ -202,7 +203,9 @@ func (s *Service) Open(ctx context.Context) error {
 		s.directory = state.Directory
 	}
 	s.tasks = nil
-	clear(s.networkWait)
+	for id := range s.networkWait {
+		s.forgetNetworkWait(id)
+	}
 	for _, record := range state.Tasks {
 		s.tasks = append(s.tasks, domain.Restore(record))
 	}
@@ -312,7 +315,7 @@ func (s *Service) execute(ctx context.Context, index int, command Command) error
 		if err := s.enqueue(ctx, transferSpec(r, true)); err != nil {
 			return err
 		}
-		delete(s.networkWait, id)
+		s.forgetNetworkWait(id)
 		task.Mark(domain.Paused, "")
 		return s.persist(ctx)
 	}
@@ -397,7 +400,7 @@ func (s *Service) removeTask(ctx context.Context, index int) error {
 	if err := s.engine.Execute(ctx, r.ID, Remove); err != nil {
 		return err
 	}
-	delete(s.networkWait, r.ID)
+	s.forgetNetworkWait(r.ID)
 	if r.Media != nil {
 		if cache, ok := s.engine.(interface{ DiscardMedia(string) error }); ok {
 			if err := cache.DiscardMedia(r.ID); err != nil {

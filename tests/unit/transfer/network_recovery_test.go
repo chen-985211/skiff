@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -185,6 +186,74 @@ func TestRecoveryProbesOldestWaitingSourcesFirst(t *testing.T) {
 		}
 		if got := s.Snapshot().Tasks[11]; got.Status != "waiting" || len(e.enqueued) != 13 {
 			t.Fatalf("reachable source starved: %s, %d enqueues", got.Status, len(e.enqueued))
+		}
+	})
+}
+
+type slowQueueEngine struct {
+	fakeEngine
+	ready        chan struct{}
+	active, peak atomic.Int32
+}
+
+func (e *slowQueueEngine) ProbeResume(ctx context.Context, spec application.TransferSpec, _, _ int64) (bool, error) {
+	n := e.active.Add(1)
+	defer e.active.Add(-1)
+	for old := e.peak.Load(); old < n && !e.peak.CompareAndSwap(old, n); old = e.peak.Load() {
+	}
+	switch spec.ID {
+	case "1":
+		<-ctx.Done()
+	case "5":
+		close(e.ready)
+		return true, nil
+	}
+	return false, nil
+}
+
+func TestSlowProbeReleasesOtherSlotsAndStopsOnRemoval(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := &slowQueueEngine{ready: make(chan struct{})}
+		n := 0
+		s := application.New(e, &fakeRepo{}, t.TempDir(), func() string { n++; return fmt.Sprint(n) })
+		if err := s.Open(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		for i := 1; i <= 5; i++ {
+			if _, err := s.Add(t.Context(), fmt.Sprintf("https://example.test/%d", i), s.Snapshot().Directory); err != nil {
+				t.Fatal(err)
+			}
+			e.observed = append(e.observed, application.Observation{ID: fmt.Sprint(i), Status: "error", NetworkInterrupted: true})
+		}
+		if err := s.Refresh(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		e.observed = nil
+		time.Sleep(time.Second)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		done := make(chan error, 1)
+		go func() { done <- s.RecoverNetwork(ctx) }()
+		synctest.Wait()
+		select {
+		case <-e.ready:
+		default:
+			t.Error("the slow first source blocked a ready fifth source")
+		}
+		if err := s.Execute(t.Context(), "1", application.Remove); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatal(err)
+			}
+		default:
+			t.Error("removing the task left its network probe running")
+		}
+		if e.peak.Load() > 4 {
+			t.Fatalf("too many active probes: %d", e.peak.Load())
 		}
 	})
 }

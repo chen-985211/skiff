@@ -130,7 +130,7 @@ func (s *Service) useMirror(ctx context.Context, task *domain.Task, mirror mirro
 		*task = previous
 		return err
 	}
-	delete(s.networkWait, r.ID)
+	s.forgetNetworkWait(r.ID)
 	if err := s.enqueue(ctx, transferSpec(task.Record(), false)); err != nil {
 		task.MarkFailure(CodeOf(err), err.Error())
 		return s.persist(ctx)

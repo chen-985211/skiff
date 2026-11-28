@@ -236,20 +236,9 @@ func Run(logger *diagnostics.Logger) error {
 					}
 				}
 			}()
-			go func() {
-				ticker := time.NewTicker(700 * time.Millisecond)
-				defer ticker.Stop()
-				for {
-					select {
-					case <-pollCtx.Done():
-						return
-					case <-ticker.C:
-						if err := service.RecoverNetwork(pollCtx); err != nil && pollCtx.Err() == nil {
-							logger.TransferFailure(logger.Start("transfer.engine", "refresh"), err)
-						}
-					}
-				}
-			}()
+			go service.RunNetworkRecovery(pollCtx, func(err error) {
+				logger.TransferFailure(logger.Start("transfer.engine", "refresh"), err)
+			})
 			previous := initial
 			ticker := time.NewTicker(700 * time.Millisecond)
 			defer ticker.Stop()
