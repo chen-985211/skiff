@@ -85,9 +85,6 @@ func (c *Client) enqueueMedia(ctx context.Context, s application.TransferSpec) e
 	if err := cleanTargetScratch(cache); err != nil {
 		return downloadDirectoryError(err)
 	}
-	if err := selectDirectAttempt(cache, s.DirectAttempt); err != nil {
-		return downloadDirectoryError(err)
-	}
 	entries, err := os.ReadDir(cache)
 	if err != nil {
 		return downloadDirectoryError(err)
@@ -101,9 +98,19 @@ func (c *Client) enqueueMedia(ctx context.Context, s application.TransferSpec) e
 	}
 	j := &mediaJob{spec: s, dir: cache, paused: s.Paused, awaitingName: s.SubtitleOwnerID != ""}
 	j.subtitleSuffixes.Store(&s.SubtitleSuffixes)
-	receipt, err := readOutputReceipt(j)
+	receipt, err := legacySubtitleReceipt(j)
 	if err != nil {
-		return err
+		return downloadDirectoryError(err)
+	}
+	legacyAttempt := receipt != nil
+	if !legacyAttempt {
+		if err := selectDirectAttempt(cache, s.DirectAttempt); err != nil {
+			return downloadDirectoryError(err)
+		}
+		receipt, err = readOutputReceipt(j)
+		if err != nil {
+			return err
+		}
 	}
 	if receipt == nil {
 		if _, err := c.prepareMedia(ctx, j); err != nil {
@@ -116,21 +123,21 @@ func (c *Client) enqueueMedia(ctx context.Context, s application.TransferSpec) e
 	}
 	c.media.jobs[s.ID] = j
 	if receipt != nil {
-		c.startReceiptCheck(j, *receipt)
+		c.startReceiptCheck(j, *receipt, legacyAttempt)
 	}
 	c.media.mu.Unlock()
 	return nil
 }
 
 // Caller holds the media lock.
-func (c *Client) startReceiptCheck(j *mediaJob, receipt publicationIntent) {
+func (c *Client) startReceiptCheck(j *mediaJob, receipt publicationIntent, legacyAttempt bool) {
 	if c.media.checks == nil {
 		c.media.checks = make(chan struct{}, 2)
 	}
 	j.checking = true
 	verifyCtx, cancel := context.WithCancel(context.Background())
 	j.cancel, j.done = cancel, make(chan struct{})
-	go c.checkReceipt(verifyCtx, j, receipt)
+	go c.checkReceipt(verifyCtx, j, receipt, legacyAttempt)
 }
 
 // RecheckMedia is requested on the first poll after a completed queue save failed.
@@ -148,7 +155,7 @@ func (c *Client) RecheckMedia(id string) {
 		return
 	}
 	if receipt != nil {
-		c.startReceiptCheck(j, *receipt)
+		c.startReceiptCheck(j, *receipt, false)
 	}
 }
 
@@ -198,12 +205,16 @@ func (c *Client) prepareMedia(ctx context.Context, j *mediaJob) (bool, error) {
 	return false, nil
 }
 
-func (c *Client) checkReceipt(ctx context.Context, j *mediaJob, receipt publicationIntent) {
+func (c *Client) checkReceipt(ctx context.Context, j *mediaJob, receipt publicationIntent, legacyAttempt bool) {
 	var filename string
 	var err error
 	select {
 	case c.media.checks <- struct{}{}:
-		filename, err = receipt.match(ctx, j.spec.Directory)
+		if legacyAttempt {
+			filename, err = j.adoptSubtitleReceipt(ctx, receipt)
+		} else {
+			filename, err = receipt.match(ctx, j.spec.Directory)
+		}
 		<-c.media.checks
 	case <-ctx.Done():
 		err = ctx.Err()

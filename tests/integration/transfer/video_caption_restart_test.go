@@ -4,6 +4,8 @@ package transfer_test
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +16,8 @@ import (
 	"time"
 
 	"skiff/internal/contexts/transfer/application"
+	"skiff/internal/contexts/transfer/domain"
+	"skiff/internal/contexts/transfer/infrastructure/persistence"
 )
 
 func TestDirectCaptionRestartDownloadsOnlyTheNewVersion(t *testing.T) {
@@ -104,5 +108,68 @@ func TestDirectSubtitleRestartAfterPublicationFailure(t *testing.T) {
 	}
 	if data, err := os.ReadFile(original); err != nil || string(data) != "subtitle version 1" {
 		t.Fatal("changed earlier output", err)
+	}
+}
+
+func TestUpgradeRecognizesPublishedSubtitleFromSameRestart(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"matching", "same size different attempt", "missing public file"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			_, client, state := downloadServiceWithClient(t)
+			var requests atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { requests.Add(1); http.Error(w, "gone", http.StatusGone) }))
+			defer srv.Close()
+			dir := t.TempDir()
+			const id, attempt, public = "0000000000000002", "Clip.en.restart-0000000000000003.vtt", "Clip.1.en.vtt"
+			cache := filepath.Join(state, "media", id)
+			if err := os.MkdirAll(filepath.Join(cache, "subtitle-restarts"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			payload := []byte("subtitle B")
+			digest := fmt.Sprintf("%x", sha256.Sum256(payload))
+			raw := payload
+			if mode == "same size different attempt" {
+				raw = []byte("subtitle A")
+			}
+			write := func(path string, data []byte) {
+				t.Helper()
+				if err := os.WriteFile(path, data, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			write(filepath.Join(cache, "subtitle-restarts", fmt.Sprintf("%x", sha256.Sum256([]byte(attempt)))), raw)
+			meta, _ := json.Marshal(map[string]any{"Name": public, "Size": len(payload), "SHA256": digest})
+			write(filepath.Join(cache, "output"), meta)
+			write(filepath.Join(cache, "ready"), nil)
+			if mode != "missing public file" {
+				write(filepath.Join(dir, public), payload)
+			}
+			repo := persistence.Repository{Path: filepath.Join(state, "upgrade-subtitle.json")}
+			r := domain.Record{ID: id, URL: srv.URL + "/en.vtt", Directory: dir, OutputName: public, Name: public, Status: domain.Waiting, PageMedia: true, SubtitleFor: srv.URL + "/clip.mp4", SubtitleOwnerID: "0000000000000001", SubtitleSuffix: ".en.vtt", SubtitleAttempt: attempt}
+			if err := repo.Save(t.Context(), application.State{Version: 1, Tasks: []domain.Record{r}}); err != nil {
+				t.Fatal(err)
+			}
+			s := application.New(client, repo, dir, nil)
+			if err := s.Open(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if s.Snapshot().Tasks[0].CanResume {
+				if err := s.Execute(t.Context(), id, application.Resume); err != nil {
+					t.Fatal(err)
+				}
+			}
+			done := awaitTask(t, s, id, func(v application.TaskDTO) bool { return v.Status == "complete" || v.Status == "error" })
+			if mode == "same size different attempt" {
+				if done.Status == "complete" || requests.Load() == 0 {
+					t.Fatal("adopted a receipt for different bytes", done, requests.Load())
+				}
+				return
+			}
+			got, err := os.ReadFile(done.Path)
+			if done.Status != "complete" || requests.Load() != 0 || err != nil || !bytes.Equal(got, payload) {
+				t.Fatal(done, requests.Load(), err)
+			}
+		})
 	}
 }
