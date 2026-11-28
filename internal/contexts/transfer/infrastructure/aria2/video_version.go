@@ -1,7 +1,6 @@
 package aria2
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -88,9 +87,15 @@ func (b *validationBody) Close() error {
 }
 
 func openValidationSource(ctx context.Context, client *http.Client, address string) (*http.Response, error) {
+	return openValidation(ctx, func(ctx context.Context) (*http.Response, error) {
+		return openMediaSource(ctx, client, address)
+	})
+}
+
+func openValidation(ctx context.Context, do func(context.Context) (*http.Response, error)) (*http.Response, error) {
 	ctx, cancel := context.WithCancelCause(ctx)
 	idle := time.AfterFunc(mediaValidationIdle, func() { cancel(context.DeadlineExceeded) })
-	resp, err := openMediaSource(ctx, client, address)
+	resp, err := do(ctx)
 	idle.Stop()
 	if err != nil {
 		if cause := context.Cause(ctx); cause != nil {
@@ -103,30 +108,25 @@ func openValidationSource(ctx context.Context, client *http.Client, address stri
 	return resp, nil
 }
 
-// Compare actual bytes when metadata cannot establish the cached representation.
-func (p cachedPieceCheck) compareContents(ctx context.Context, client *http.Client, transfer io.Writer) error {
-	file, err := os.Open(p.path)
+// Read the checkpoint before requesting its replacement. A full conditional
+// response already in hand can supply the remote bytes directly.
+func (p cachedPieceCheck) compareContents(ctx context.Context, client *http.Client, resp *http.Response, transfer io.Writer) error {
+	digest, size, err := hashOutput(ctx, p.path)
 	if err != nil {
 		return downloadDirectoryError(err)
 	}
-	defer file.Close()
-	info, err := file.Stat()
-	if err != nil {
-		return downloadDirectoryError(err)
+	if resp == nil {
+		resp, err = openValidationSource(ctx, client, p.address)
+		if err != nil {
+			return err
+		}
+		defer resp.Body.Close()
 	}
-	local, remote := sha256.New(), sha256.New()
-	if _, err := io.Copy(local, cancellableReader{file, ctx}); err != nil {
-		return downloadDirectoryError(err)
-	}
-	resp, err := openValidationSource(ctx, client, p.address)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.ContentLength >= 0 && resp.ContentLength != info.Size() {
+	if resp.ContentLength >= 0 && resp.ContentLength != size {
 		return domain.ErrorCode(domain.SourceChanged)
 	}
-	n, err := io.Copy(io.MultiWriter(remote, transfer), io.LimitReader(resp.Body, info.Size()+1))
+	remote := sha256.New()
+	n, err := io.Copy(io.MultiWriter(remote, transfer), io.LimitReader(resp.Body, size+1))
 	if err != nil {
 		if cause := context.Cause(ctx); cause != nil {
 			return cause
@@ -136,7 +136,7 @@ func (p cachedPieceCheck) compareContents(ctx context.Context, client *http.Clie
 		}
 		return application.Wrap(application.ErrVideoSource, err)
 	}
-	if n != info.Size() || !bytes.Equal(local.Sum(nil), remote.Sum(nil)) {
+	if n != size || digest != hex.EncodeToString(remote.Sum(nil)) {
 		return domain.ErrorCode(domain.SourceChanged)
 	}
 	if err := savePieceVersion(p.path, responseVersion(resp)); err != nil {
@@ -148,7 +148,7 @@ func (p cachedPieceCheck) compareContents(ctx context.Context, client *http.Clie
 func (p cachedPieceCheck) verify(ctx context.Context, client *http.Client, transfer io.Writer) error {
 	v := p.version
 	if !v.Verified() || v.Resource == "" {
-		return p.compareContents(ctx, client, transfer)
+		return p.compareContents(ctx, client, nil, transfer)
 	}
 	// A server may disable compression for HEAD or byte ranges. Only the
 	// original full GET is authoritative when those cheaper probes disagree.
@@ -168,12 +168,9 @@ func (p cachedPieceCheck) verify(ctx context.Context, client *http.Client, trans
 		if probe.ranged {
 			req.Header.Set("Range", "bytes=0-0")
 		}
-		probeCtx, cancel := context.WithTimeout(ctx, mediaValidationIdle)
-		resp, err := client.Do(req.WithContext(probeCtx))
-		if err == nil {
-			resp.Body.Close()
-		}
-		cancel()
+		resp, err := openValidation(ctx, func(ctx context.Context) (*http.Response, error) {
+			return client.Do(req.WithContext(ctx))
+		})
 		if err != nil {
 			if !fullGet && ctx.Err() == nil && connectionInterrupted(err) {
 				continue
@@ -181,6 +178,7 @@ func (p cachedPieceCheck) verify(ctx context.Context, client *http.Client, trans
 			return err
 		}
 		if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusPartialContent {
+			resp.Body.Close()
 			// A CDN may reject HEAD or a range even when a normal GET works.
 			// Honour upstream backoff without making additional requests.
 			if !fullGet && sourceBackoff(resp) == nil {
@@ -188,7 +186,7 @@ func (p cachedPieceCheck) verify(ctx context.Context, client *http.Client, trans
 			}
 			if resp.StatusCode == http.StatusPreconditionFailed {
 				if resp.Request.URL.String() != v.Resource {
-					return p.compareContents(ctx, client, transfer)
+					return p.compareContents(ctx, client, nil, transfer)
 				}
 				return domain.ErrorCode(domain.SourceChanged)
 			}
@@ -196,12 +194,23 @@ func (p cachedPieceCheck) verify(ctx context.Context, client *http.Client, trans
 		}
 		current := responseVersion(resp)
 		if current.Resource != v.Resource {
+			resp.Body.Close()
 			// Entity tags belong to a resource. Rotating CDN links can still
 			// be adopted when the actual bytes match our checkpoint.
-			return p.compareContents(ctx, client, transfer)
+			return p.compareContents(ctx, client, nil, transfer)
 		}
 		changed := v.Changed(current)
 		missing := v.ETag != "" && current.ETag == "" || v.LastModified != "" && current.LastModified == ""
+		if fullGet && missing && !changed && resp.StatusCode == http.StatusOK {
+			// The full conditional response already contains the bytes to verify.
+			if err := decodeMediaBody(resp.Request.Context(), resp); err != nil {
+				resp.Body.Close()
+				return err
+			}
+			defer resp.Body.Close()
+			return p.compareContents(ctx, client, resp, transfer)
+		}
+		resp.Body.Close()
 		if !changed && !missing {
 			return nil
 		}
@@ -209,7 +218,7 @@ func (p cachedPieceCheck) verify(ctx context.Context, client *http.Client, trans
 			if changed {
 				return domain.ErrorCode(domain.SourceChanged)
 			}
-			return domain.ErrorCode(domain.CheckpointUnverified)
+			return p.compareContents(ctx, client, nil, transfer)
 		}
 	}
 	return application.ErrVideoSource
