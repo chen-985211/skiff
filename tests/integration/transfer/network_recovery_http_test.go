@@ -80,3 +80,59 @@ func TestDataResponse503RecoversAtServerDeadline(t *testing.T) {
 		})
 	}
 }
+
+func TestRetryAfterAllowsHealthyMirrors(t *testing.T) {
+	for _, phase := range []string{"data", "recovery probe"} {
+		t.Run(phase, func(t *testing.T) {
+			t.Parallel()
+			var primaryRequests, backupRequests atomic.Int32
+			var primaryWaiting, backupWaiting atomic.Bool
+			source := func(requests *atomic.Int32, waiting *atomic.Bool, abortFirst bool) *httptest.Server {
+				return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if waiting.Load() {
+						t.Errorf("contacted throttled source again: %s %s", r.Method, r.URL)
+					}
+					if r.Method == http.MethodGet {
+						if requests.Add(1) == 1 && abortFirst {
+							panic(http.ErrAbortHandler)
+						}
+						waiting.Store(true)
+						w.Header().Set("Retry-After", "3600")
+						w.WriteHeader(http.StatusServiceUnavailable)
+						return
+					}
+					fmt.Fprint(w, "file")
+				}))
+			}
+			primary := source(&primaryRequests, &primaryWaiting, phase == "recovery probe")
+			defer primary.Close()
+			backup := source(&backupRequests, &backupWaiting, false)
+			defer backup.Close()
+			var throttledHeads atomic.Int32
+			throttled := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodHead || throttledHeads.Add(1) > 1 {
+					t.Errorf("metadata probe ignored the mirror's Retry-After: %s", r.Method)
+				}
+				w.Header().Set("Retry-After", "3600")
+				w.WriteHeader(http.StatusServiceUnavailable)
+			}))
+			defer throttled.Close()
+			final := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				fmt.Fprint(w, "file")
+			}))
+			defer final.Close()
+			s := downloadService(t)
+			finalURL := final.URL + "/backup\u00a0file"
+			options := application.AddOptions{Mirrors: throttled.URL + "/file\n" + backup.URL + "/file\n" + finalURL}
+			if _, err := s.AddWithOptions(t.Context(), primary.URL+"/file", s.Snapshot().Directory, options); err != nil {
+				t.Fatal(err)
+			}
+			id := s.Snapshot().Tasks[0].ID
+			end := awaitTaskWithin(t, s, id, 8*time.Second, func(r application.TaskDTO) bool { return r.Status == "complete" })
+			data, err := os.ReadFile(end.Path)
+			if err != nil || string(data) != "file" || !primaryWaiting.Load() || !backupWaiting.Load() || throttledHeads.Load() != 1 || end.MirrorSource != finalURL {
+				t.Fatal(end, string(data), err)
+			}
+		})
+	}
+}

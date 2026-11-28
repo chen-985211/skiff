@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -17,9 +18,11 @@ type networkWait struct {
 }
 
 type recoveryProbe struct {
-	ctx    context.Context
-	record domain.Record
-	wait   *networkWait
+	ctx          context.Context
+	record       domain.Record
+	wait         *networkWait
+	checkCurrent bool
+	mirrors      []string
 }
 
 const maxRecoveryProbes = 4
@@ -77,7 +80,11 @@ func (s *Service) takeProbes(ctx context.Context, due time.Time) []recoveryProbe
 		r := task.Record()
 		wait := s.networkWait[r.ID]
 		if wait != nil && wait.cancel == nil && !due.Before(wait.next) {
-			probes = append(probes, recoveryProbe{record: r, wait: wait})
+			checkCurrent := !due.Before(s.sourceRetryAt[r.ID][transferSpec(r, false).URL])
+			mirrors := s.dueMirrors(r, due)
+			if checkCurrent || len(mirrors) > 0 {
+				probes = append(probes, recoveryProbe{record: r, wait: wait, checkCurrent: checkCurrent, mirrors: mirrors})
+			}
 		}
 	}
 	slices.SortStableFunc(probes, func(a, b recoveryProbe) int { return a.wait.next.Compare(b.wait.next) })
@@ -90,6 +97,27 @@ func (s *Service) takeProbes(ctx context.Context, due time.Time) []recoveryProbe
 	return probes
 }
 
+// Caller holds the queue lock. A server deadline follows the URL even if the
+// task switches mirrors and later considers the previous source again.
+func (s *Service) deferSource(id, url string, until time.Time) {
+	if !until.After(time.Now()) {
+		return
+	}
+	if s.sourceRetryAt[id] == nil {
+		s.sourceRetryAt[id] = make(map[string]time.Time)
+	}
+	s.sourceRetryAt[id][url] = until
+}
+
+func (s *Service) dueMirrors(r domain.Record, now time.Time) []string {
+	if r.Mirrors == "" {
+		return nil
+	}
+	return slices.DeleteFunc(strings.Split(r.Mirrors, "\n"), func(url string) bool {
+		return now.Before(s.sourceRetryAt[r.ID][url])
+	})
+}
+
 // Caller owns the queue lock. In-flight work keeps its slot until it actually exits.
 func (s *Service) forgetNetworkWait(id string) {
 	if w := s.networkWait[id]; w != nil && w.cancel != nil {
@@ -100,12 +128,17 @@ func (s *Service) forgetNetworkWait(id string) {
 
 func (s *Service) checkNetwork(ctx context.Context, probe recoveryProbe) error {
 	r := probe.record
-	var mirror mirrorCandidate
+	var mirrors []SourceInfo
 	var lookup sync.WaitGroup
-	if r.Mirrors != "" {
-		lookup.Go(func() { mirror = s.reachableMirror(ctx, r) })
+	if len(probe.mirrors) > 0 {
+		lookup.Go(func() { mirrors = s.inspectMirrors(ctx, r, probe.mirrors) })
 	}
-	result, probeErr := s.engine.ProbeResume(ctx, transferSpec(r, false), r.Completed, r.Total)
+	spec := transferSpec(r, false)
+	var result ResumeProbe
+	var probeErr error
+	if probe.checkCurrent {
+		result, probeErr = s.engine.ProbeResume(ctx, spec, r.Completed, r.Total)
+	}
 	lookup.Wait()
 
 	s.mu.Lock()
@@ -124,12 +157,11 @@ func (s *Service) checkNetwork(ctx context.Context, probe recoveryProbe) error {
 	}
 	i := slices.IndexFunc(s.tasks, func(t domain.Task) bool { return t.Record().ID == id })
 	task := &s.tasks[i]
+	mirror := s.reachableMirror(r, probe.mirrors, mirrors)
 	if !result.Ready && probeErr == nil {
 		wait.delay = min(2*wait.delay, 30*time.Second)
 		wait.next = time.Now().Add(wait.delay)
-		if result.RetryAt.After(wait.next) {
-			wait.next = result.RetryAt
-		}
+		s.deferSource(id, spec.URL, result.RetryAt)
 		if mirror.url != "" {
 			return s.useMirror(ctx, task, mirror, true)
 		}

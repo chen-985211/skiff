@@ -28,6 +28,7 @@ type SourceInfo struct {
 	domain.SourceVersion
 	Filename   string
 	RangeBytes int64
+	RetryAt    time.Time
 }
 
 type NetworkSettings = domain.NetworkSettings
@@ -140,6 +141,7 @@ type Service struct {
 	completedMedia     map[string]error
 	probeCount         int
 	networkWait        map[string]*networkWait
+	sourceRetryAt      map[string]map[string]time.Time
 	readAttachments    AttachmentReader
 	readVideos         VideoReader
 	subscriptions      map[string]BTSubscription
@@ -159,7 +161,7 @@ type Service struct {
 type ServiceOption func(*Service)
 
 func New(engine Engine, repo Repository, directory string, nextID func() string, options ...ServiceOption) *Service {
-	s := &Service{recheckMedia: make(map[string]bool), completedMedia: make(map[string]error), engine: engine, repo: repo, directory: directory, nextID: nextID, networkWait: make(map[string]*networkWait)}
+	s := &Service{recheckMedia: make(map[string]bool), completedMedia: make(map[string]error), engine: engine, repo: repo, directory: directory, nextID: nextID, networkWait: make(map[string]*networkWait), sourceRetryAt: make(map[string]map[string]time.Time)}
 	for _, option := range options {
 		option(s)
 	}
@@ -232,6 +234,7 @@ func (s *Service) Open(ctx context.Context) error {
 	for id := range s.networkWait {
 		s.forgetNetworkWait(id)
 	}
+	clear(s.sourceRetryAt)
 	for _, record := range state.Tasks {
 		task := domain.Restore(record)
 		if record.Status == domain.Complete && record.HasMediaCache() && !record.RemovalPending {
@@ -507,6 +510,7 @@ func (s *Service) removeTask(ctx context.Context, index int) error {
 	}
 	delete(s.completedMedia, r.ID)
 	delete(s.recheckMedia, r.ID)
+	delete(s.sourceRetryAt, r.ID)
 	return nil
 }
 
@@ -609,14 +613,14 @@ func (s *Service) refresh(ctx context.Context) ([]domain.Record, error) {
 					return nil, err
 				}
 				o.Status, o.Error, o.Failure = string(domain.WaitingNetwork), "", ""
-				next := time.Now().Add(time.Second)
-				if o.RetryAt.After(next) {
-					next = o.RetryAt
-				}
-				s.networkWait[before.ID] = &networkWait{delay: time.Second, next: next}
+				s.deferSource(before.ID, transferSpec(before, false).URL, o.RetryAt)
+				s.networkWait[before.ID] = &networkWait{delay: time.Second, next: time.Now().Add(time.Second)}
 			}
 			apply(&s.tasks[i], o)
 			after := s.tasks[i].Record()
+			if after.Status == domain.Complete {
+				delete(s.sourceRetryAt, after.ID)
+			}
 			if after.HasMediaCache() && after.Status == domain.Complete && before.Status != domain.Complete {
 				s.completedMedia[after.ID] = nil
 				previousMedia[i] = beforeTask

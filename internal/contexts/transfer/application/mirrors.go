@@ -6,6 +6,7 @@ import (
 	"net/netip"
 	"net/url"
 	"strconv"
+	"time"
 
 	"golang.org/x/net/idna"
 	"path/filepath"
@@ -102,26 +103,41 @@ func mirrorRequest(r domain.Record, next string) TransferSpec {
 	return spec
 }
 
-// Keep unavailable alternatives in the queue during an outage. Only switch
-// once an alternative responds with metadata for an actual resource.
-func (s *Service) reachableMirror(ctx context.Context, r domain.Record) mirrorCandidate {
-	urls := strings.Split(r.Mirrors, "\n")
+func (s *Service) inspectMirrors(ctx context.Context, r domain.Record, urls []string) []SourceInfo {
 	specs := make([]TransferSpec, len(urls))
 	for i, u := range urls {
 		specs[i] = mirrorRequest(r, u)
 	}
-	for i, info := range s.inspectBatch(ctx, specs, false) {
-		if info.Resource != "" {
-			next := urls[i]
-			remaining := slices.Delete(urls, i, i+1)
-			return mirrorCandidate{next, strings.Join(remaining, "\n"), info}
+	return s.inspectBatch(ctx, specs, false)
+}
+
+// Caller holds the queue lock. Keep throttled alternatives for later, even
+// when another mirror was already selected from the same batch.
+func (s *Service) reachableMirror(r domain.Record, urls []string, sources []SourceInfo) mirrorCandidate {
+	var first mirrorCandidate
+	for i, info := range sources {
+		url := urls[i]
+		if info.RetryAt.After(time.Now()) {
+			s.deferSource(r.ID, url, info.RetryAt)
+		} else if first.url == "" && info.Resource != "" {
+			first = mirrorCandidate{url, remainingMirrors(r.Mirrors, url), info}
 		}
 	}
-	return mirrorCandidate{}
+	return first
+}
+
+func remainingMirrors(all, used string) string {
+	return strings.Join(slices.DeleteFunc(strings.Split(all, "\n"), func(url string) bool { return url == used }), "\n")
 }
 
 func (s *Service) tryMirror(ctx context.Context, r domain.Record) error {
-	next, rest, _ := strings.Cut(r.Mirrors, "\n")
+	s.mu.Lock()
+	due := s.dueMirrors(r, time.Now())
+	s.mu.Unlock()
+	if len(due) == 0 {
+		return nil
+	}
+	next := due[0]
 	info, _ := s.engine.InspectRequest(ctx, mirrorRequest(r, next), false)
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -129,7 +145,11 @@ func (s *Service) tryMirror(ctx context.Context, r domain.Record) error {
 	if i < 0 {
 		return nil
 	}
-	return s.useMirror(ctx, &s.tasks[i], mirrorCandidate{next, rest, info}, false)
+	if info.RetryAt.After(time.Now()) {
+		s.deferSource(r.ID, next, info.RetryAt)
+		return nil
+	}
+	return s.useMirror(ctx, &s.tasks[i], mirrorCandidate{next, remainingMirrors(r.Mirrors, next), info}, false)
 }
 
 // Caller holds the queue lock and has checked the task is still eligible.

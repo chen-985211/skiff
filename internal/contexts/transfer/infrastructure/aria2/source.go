@@ -47,6 +47,9 @@ func (c *Client) InspectRequest(ctx context.Context, s application.TransferSpec,
 		return application.SourceInfo{}, err
 	}
 	defer resp.Body.Close()
+	if wait := sourceBackoff(resp); wait != nil {
+		return application.SourceInfo{RetryAt: wait.retryAt}, wait
+	}
 	switch resp.StatusCode {
 	case http.StatusNotImplemented, http.StatusMethodNotAllowed, http.StatusForbidden:
 		return inspectRange(client, req, ranges, application.SourceInfo{})
@@ -91,6 +94,10 @@ func inspectRange(client *http.Client, head *http.Request, ranges bool, info app
 		return info, nil
 	}
 	defer resp.Body.Close()
+	if wait := sourceBackoff(resp); wait != nil {
+		info.RetryAt = wait.retryAt
+		return info, wait
+	}
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusPartialContent {
 		return info, nil
 	}
