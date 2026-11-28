@@ -129,6 +129,7 @@ type Snapshot struct {
 // Service is the single serialized entry point for download intent and progress.
 // Call it from workers, never from the UI thread.
 type Service struct {
+	recheckMedia       map[string]bool
 	completedMedia     map[string]bool
 	probeCount         int
 	networkWait        map[string]*networkWait
@@ -151,7 +152,7 @@ type Service struct {
 type ServiceOption func(*Service)
 
 func New(engine Engine, repo Repository, directory string, nextID func() string, options ...ServiceOption) *Service {
-	s := &Service{completedMedia: make(map[string]bool), engine: engine, repo: repo, directory: directory, nextID: nextID, networkWait: make(map[string]*networkWait)}
+	s := &Service{recheckMedia: make(map[string]bool), completedMedia: make(map[string]bool), engine: engine, repo: repo, directory: directory, nextID: nextID, networkWait: make(map[string]*networkWait)}
 	for _, option := range options {
 		option(s)
 	}
@@ -211,6 +212,7 @@ func (s *Service) Open(ctx context.Context) error {
 	}
 	s.tasks = nil
 	clear(s.completedMedia)
+	clear(s.recheckMedia)
 	for id := range s.networkWait {
 		s.forgetNetworkWait(id)
 	}
@@ -537,6 +539,12 @@ func (s *Service) refresh(ctx context.Context) ([]domain.Record, error) {
 	if err := s.applyConcurrency(ctx); err != nil {
 		return nil, err
 	}
+	if checker, ok := s.engine.(interface{ RecheckMedia(string) }); ok {
+		for id := range s.recheckMedia {
+			checker.RecheckMedia(id)
+		}
+	}
+	clear(s.recheckMedia)
 	observations, err := s.engine.Observe(ctx)
 	if err != nil {
 		return nil, err
@@ -546,10 +554,12 @@ func (s *Service) refresh(ctx context.Context) ([]domain.Record, error) {
 		byID[o.ID] = o
 	}
 	var rejected []domain.Record
+	previousMedia := make(map[int]domain.Task)
 	transition := false
 	for i := range s.tasks {
 		if o, ok := byID[s.tasks[i].Record().ID]; ok {
-			before := s.tasks[i].Record()
+			beforeTask := s.tasks[i]
+			before := beforeTask.Record()
 			if before.RemovalPending || before.Status == domain.Failed && s.tasks[i].ResumeBlocked() {
 				continue
 			}
@@ -570,6 +580,7 @@ func (s *Service) refresh(ctx context.Context) ([]domain.Record, error) {
 			after := s.tasks[i].Record()
 			if after.Media != nil && after.Status == domain.Complete && before.Status != domain.Complete {
 				s.completedMedia[after.ID] = true
+				previousMedia[i] = beforeTask
 			}
 			if o.HTTPRejected && before.Status != domain.Failed && after.Status == domain.Failed && after.Completed > 0 && after.Version.Verified() {
 				rejected = append(rejected, after)
@@ -580,6 +591,14 @@ func (s *Service) refresh(ctx context.Context) ([]domain.Record, error) {
 	}
 	if s.dirty && (transition || len(s.completedMedia) > 0 || time.Since(s.lastSave) > 3*time.Second) {
 		if err := s.persist(ctx); err != nil {
+			// Other commands may save the queue before the next poll. Restore the
+			// last unconfirmed records and verify their public files on that poll.
+			for i, previous := range previousMedia {
+				s.tasks[i] = previous
+				id := previous.Record().ID
+				delete(s.completedMedia, id)
+				s.recheckMedia[id] = true
+			}
 			return rejected, err
 		}
 	}

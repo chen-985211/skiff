@@ -105,16 +105,40 @@ func (c *Client) enqueueMedia(ctx context.Context, s application.TransferSpec) e
 	}
 	c.media.jobs[s.ID] = j
 	if receipt != nil {
-		if c.media.checks == nil {
-			c.media.checks = make(chan struct{}, 2)
-		}
-		j.checking = true
-		verifyCtx, cancel := context.WithCancel(context.Background())
-		j.cancel, j.done = cancel, make(chan struct{})
-		go c.checkReceipt(verifyCtx, j, *receipt)
+		c.startReceiptCheck(j, *receipt)
 	}
 	c.media.mu.Unlock()
 	return nil
+}
+
+// Caller holds the media lock.
+func (c *Client) startReceiptCheck(j *mediaJob, receipt publicationIntent) {
+	if c.media.checks == nil {
+		c.media.checks = make(chan struct{}, 2)
+	}
+	j.checking = true
+	verifyCtx, cancel := context.WithCancel(context.Background())
+	j.cancel, j.done = cancel, make(chan struct{})
+	go c.checkReceipt(verifyCtx, j, receipt)
+}
+
+// RecheckMedia is requested on the first poll after a completed queue save failed.
+func (c *Client) RecheckMedia(id string) {
+	c.media.mu.Lock()
+	defer c.media.mu.Unlock()
+	j := c.media.jobs[id]
+	if j == nil || j.result == nil || j.result.Status != "complete" {
+		return
+	}
+	j.result = nil
+	receipt, err := readOutputReceipt(j)
+	if err != nil {
+		j.result = &application.Observation{ID: id, Status: "error", Failure: string(application.CodeOf(err))}
+		return
+	}
+	if receipt != nil {
+		c.startReceiptCheck(j, *receipt)
+	}
 }
 
 // Prepare the cached merge, or enqueue its missing input. A receipt check uses

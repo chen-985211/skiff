@@ -20,10 +20,13 @@ import (
 	"time"
 )
 
-type rejectCompletedQueue struct{ persistence.Repository }
+type rejectCompletedQueue struct {
+	persistence.Repository
+	allow *atomic.Bool
+}
 
 func (r rejectCompletedQueue) Save(ctx context.Context, s application.State) error {
-	if len(s.Tasks) > 0 && s.Tasks[0].Status == domain.Complete {
+	if !r.allow.Load() && len(s.Tasks) > 0 && s.Tasks[0].Status == domain.Complete {
 		return os.ErrPermission
 	}
 	return r.Repository.Save(ctx, s)
@@ -31,7 +34,7 @@ func (r rejectCompletedQueue) Save(ctx context.Context, s application.State) err
 
 func TestReopenVerifiesMediaReceiptBeforeDiscardingPieces(t *testing.T) {
 	t.Parallel()
-	for _, mode := range []string{"original", "missing", "replacement", "legacy", "unmounted"} {
+	for _, mode := range []string{"original", "missing", "replacement", "legacy", "unmounted", "live-replacement", "live-missing"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
 			var requests atomic.Int32
@@ -51,7 +54,8 @@ func TestReopenVerifiesMediaReceiptBeforeDiscardingPieces(t *testing.T) {
 			if err := repo.Save(t.Context(), application.State{Version: 1, Tasks: []domain.Record{record}}); err != nil {
 				t.Fatal(err)
 			}
-			first := application.New(client, rejectCompletedQueue{repo}, dir, nil)
+			var allowSave atomic.Bool
+			first := application.New(client, rejectCompletedQueue{repo, &allowSave}, dir, nil)
 			if err := first.Open(t.Context()); err != nil {
 				t.Fatal(err)
 			}
@@ -83,7 +87,7 @@ func TestReopenVerifiesMediaReceiptBeforeDiscardingPieces(t *testing.T) {
 				if err := os.Rename(dir, dir+"-away"); err != nil {
 					t.Fatal(err)
 				}
-			case "missing":
+			case "missing", "live-missing":
 				if err := os.Remove(path); err != nil {
 					t.Fatal(err)
 				}
@@ -91,14 +95,27 @@ func TestReopenVerifiesMediaReceiptBeforeDiscardingPieces(t *testing.T) {
 				if err := os.WriteFile(filepath.Join(cache, "output"), []byte(record.OutputName), 0600); err != nil {
 					t.Fatal(err)
 				}
-			case "replacement":
+			case "replacement", "live-replacement":
 				if err := os.WriteFile(path, []byte(strings.Replace(string(original), "Hello", "Other", 1)), 0600); err != nil {
 					t.Fatal(err)
 				}
 				expected = filepath.Join(dir, "Talk.en.1.vtt")
 			}
 			reopened := application.New(client, repo, dir, nil)
-			if err := reopened.Open(t.Context()); err != nil {
+			if strings.HasPrefix(mode, "live-") {
+				reopened = first
+				allowSave.Store(true)
+				if err := reopened.Flush(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				saved, err := repo.Load(t.Context())
+				if err != nil {
+					t.Fatal(err)
+				}
+				if saved.Tasks[0].Status == domain.Complete {
+					t.Error("flush committed the stale completion after the first save failed")
+				}
+			} else if err := reopened.Open(t.Context()); err != nil {
 				t.Fatal(err)
 			}
 			if err := reopened.Refresh(t.Context()); err != nil {
@@ -130,7 +147,7 @@ func TestReopenVerifiesMediaReceiptBeforeDiscardingPieces(t *testing.T) {
 			if end.Status != "complete" || end.Path != expected || err != nil || string(b) != string(original) || requests.Load() != 1 {
 				t.Fatalf("recovered %s %s, %q, requests %d: %v", end.Status, end.Path, b, requests.Load(), err)
 			}
-			if mode == "replacement" {
+			if strings.HasSuffix(mode, "replacement") {
 				b, _ := os.ReadFile(path)
 				if !strings.Contains(string(b), "Other") {
 					t.Fatal("replaced public file was changed")
