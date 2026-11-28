@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"skiff/internal/contexts/transfer/application"
+	"skiff/internal/contexts/transfer/domain"
+	"skiff/internal/contexts/transfer/infrastructure/persistence"
 	"strings"
 	"sync"
 	"testing"
@@ -16,7 +18,7 @@ import (
 )
 
 func TestLateVideoCollisionKeepsEarlySubtitlesWithTheirMovie(t *testing.T) {
-	for _, kind := range []string{"direct subtitles", "segmented subtitles", "occupied companion", "remove completed owner"} {
+	for _, kind := range []string{"direct subtitles", "segmented subtitles", "occupied companion", "remove completed owner", "recovered subtitle"} {
 		t.Run(kind, func(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
@@ -51,7 +53,25 @@ func TestLateVideoCollisionKeepsEarlySubtitlesWithTheirMovie(t *testing.T) {
 			}
 			movie := application.VideoFormat{URL: srv.URL + "/film.m3u8", Extension: "mp4", Plan: &application.MediaPlan{Tracks: [][]string{{srv.URL + "/part.ts"}}}}
 			dest := s.Snapshot().Directory
-			if _, err := s.AddVideos(t.Context(), []application.VideoSelection{{Title: "Clip", Format: movie, Subtitle: &sub}}, dest, 0, application.NetworkSettings{}); err != nil {
+			if kind == "recovered subtitle" {
+				_, client, state := downloadServiceWithClient(t)
+				repo := persistence.Repository{Path: filepath.Join(state, "restore.json")}
+				owner := domain.Record{ID: "0000000000000010", URL: movie.URL, Name: "Clip.mp4", OutputName: "Clip.mp4", Directory: dest, PageMedia: true, Media: movie.Plan, Status: domain.Paused}
+				failed := domain.Record{ID: "0000000000000011", URL: srv.URL + "/old.vtt", Name: "Clip.en.vtt", OutputName: "Clip.en.vtt", Directory: dest, PageMedia: true, SubtitleFor: movie.URL, SubtitleOwnerID: owner.ID, SubtitleSuffix: ".en.vtt", Status: domain.Failed, Failure: domain.SourceChanged}
+				if err := repo.Save(t.Context(), application.State{Version: 1, Tasks: []domain.Record{owner, failed}}); err != nil {
+					t.Fatal(err)
+				}
+				s = application.New(client, repo, dest, func() string { return "0000000000000012" })
+				if err := s.Open(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				if err := s.Execute(t.Context(), owner.ID, application.Resume); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := s.RecoverSubtitles(t.Context(), failed.ID, []application.VideoSubtitle{sub}, dest, 0, application.NetworkSettings{}); err != nil {
+					t.Fatal(err)
+				}
+			} else if _, err := s.AddVideos(t.Context(), []application.VideoSelection{{Title: "Clip", Format: movie, Subtitle: &sub}}, dest, 0, application.NetworkSettings{}); err != nil {
 				t.Fatal(err)
 			}
 			select {
@@ -59,7 +79,8 @@ func TestLateVideoCollisionKeepsEarlySubtitlesWithTheirMovie(t *testing.T) {
 			case <-time.After(6 * time.Second):
 				t.Fatal("subtitle could not download while movie was busy")
 			}
-			early := awaitTask(t, s, s.Snapshot().Tasks[1].ID, func(row application.TaskDTO) bool {
+			submitted := s.Snapshot().Tasks
+			early := awaitTask(t, s, submitted[len(submitted)-1].ID, func(row application.TaskDTO) bool {
 				return row.Status == "complete" || row.Status == "waiting" && row.Completed >= int64(len(captions))
 			})
 			if early.CanPrioritize {
@@ -69,7 +90,7 @@ func TestLateVideoCollisionKeepsEarlySubtitlesWithTheirMovie(t *testing.T) {
 				t.Fatal("published the sidecar before the owner had a final filename")
 			}
 			original := filepath.Join(dest, "Clip.mp4")
-			if err := os.WriteFile(original, []byte("other movie"), 0600); err != nil {
+			if err := os.WriteFile(original, []byte("keep existing"), 0600); err != nil {
 				t.Fatal(err)
 			}
 			wanted := "Clip.1"
@@ -88,7 +109,7 @@ func TestLateVideoCollisionKeepsEarlySubtitlesWithTheirMovie(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			sidecar := awaitTask(t, s, tasks[1].ID, terminal)
+			sidecar := awaitTask(t, s, tasks[len(tasks)-1].ID, terminal)
 			if video.Status != "complete" || sidecar.Status != "complete" {
 				t.Fatal(video, sidecar)
 			}
@@ -99,7 +120,7 @@ func TestLateVideoCollisionKeepsEarlySubtitlesWithTheirMovie(t *testing.T) {
 			if _, err := os.Stat(filepath.Join(dest, "Clip.en.vtt")); !os.IsNotExist(err) {
 				t.Fatal("early subtitle is paired with the pre-existing movie", err)
 			}
-			if got, err := os.ReadFile(original); err != nil || string(got) != "other movie" {
+			if got, err := os.ReadFile(original); err != nil || string(got) != "keep existing" {
 				t.Fatal("overwrote the existing movie")
 			}
 		})

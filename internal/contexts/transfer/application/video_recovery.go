@@ -15,7 +15,7 @@ type VideoRecovery struct {
 	Network                                                    NetworkSettings
 	Connections                                                int
 	SubtitleTaskID, SubtitleFor, SubtitleURL, SubtitleLanguage string
-	subtitleStem                                               string
+	subtitleStem, subtitleOwnerID                              string
 }
 
 func stemOf(name string) string { return strings.TrimSuffix(name, filepath.Ext(name)) }
@@ -40,7 +40,7 @@ func (s *Service) subtitleOwner(r domain.Record, stem string) domain.Record {
 	var latest domain.Record
 	for _, task := range slices.Backward(s.tasks) {
 		owner := task.Record()
-		if !owner.PageMedia || owner.SubtitleFor != "" || owner.Media != nil && owner.Media.WebVTT || owner.Directory != r.Directory || owner.RemovalPending {
+		if !owner.PageMedia || owner.SubtitleFor != "" || owner.Media != nil && owner.Media.WebVTT || owner.RemovalPending {
 			continue
 		}
 		if r.SubtitleFor != "" && owner.URL != r.SubtitleFor {
@@ -50,6 +50,9 @@ func (s *Service) subtitleOwner(r domain.Record, stem string) domain.Record {
 			if r.SubtitleOwnerID == owner.ID {
 				return owner
 			}
+			continue
+		}
+		if owner.Directory != r.Directory {
 			continue
 		}
 		if stem == stemOf(owner.OutputName) || stem == stemOf(owner.Name) {
@@ -83,6 +86,9 @@ func (s *Service) videoRecovery(t domain.Task) VideoRecovery {
 	recovery.subtitleStem = stemOf(track)
 	owner := s.subtitleOwner(r, recovery.subtitleStem)
 	if owner.ID != "" {
+		if owner.Status != domain.Complete {
+			recovery.subtitleOwnerID = owner.ID
+		}
 		recovery.SubtitleFor = owner.URL
 		if r.MediaPage == "" && (r.Media == nil || r.Media.SourcePage == "") {
 			recovery.Page = discoveryPage(owner)
@@ -148,6 +154,7 @@ func (s *Service) bindRecoveredSubtitles(id string, inputs []downloadInput) erro
 		for i := range inputs {
 			in := &inputs[i]
 			in.name = recovery.subtitleStem + in.name
+			in.subtitleOwnerID = recovery.subtitleOwnerID
 			in.subtitleTarget = in.name
 			in.stem = recovery.subtitleStem
 			in.group, in.subtitleFor = recovery.SubtitleFor, recovery.SubtitleFor
