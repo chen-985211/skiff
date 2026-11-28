@@ -230,11 +230,11 @@ func publishCaptions(ctx context.Context, j *mediaJob) (string, error) {
 	if err := os.MkdirAll(j.spec.Directory, 0755); err != nil {
 		return "", downloadDirectoryError(err)
 	}
-	f, err := os.CreateTemp(j.spec.Directory, ".skiff-caption-*")
+	f, err := createTargetScratch(j)
 	if err != nil {
 		return "", downloadDirectoryError(err)
 	}
-	defer os.Remove(f.Name())
+	defer cleanTargetScratch(j.dir)
 	_, err = f.Write(out.Bytes())
 	if err = errors.Join(err, f.Sync(), f.Close()); err != nil {
 		return "", downloadDirectoryError(err)

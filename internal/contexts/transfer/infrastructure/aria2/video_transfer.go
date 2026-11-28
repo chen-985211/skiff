@@ -78,6 +78,9 @@ func (c *Client) enqueueMedia(ctx context.Context, s application.TransferSpec) e
 	}
 	// Taking ownership after a retry or restart is the first safe time to reap
 	// the previous FFmpeg job's private scratch tracks.
+	if err := cleanTargetScratch(cache); err != nil {
+		return downloadDirectoryError(err)
+	}
 	entries, err := os.ReadDir(cache)
 	if err != nil {
 		return downloadDirectoryError(err)
@@ -223,7 +226,7 @@ func (c *Client) AcknowledgeMedia(id string) error {
 	c.media.mu.Lock()
 	delete(c.media.pieces, dir)
 	c.media.mu.Unlock()
-	return errors.Join(os.RemoveAll(filepath.Join(dir, "ready")), os.RemoveAll(filepath.Join(dir, "pieces")), os.RemoveAll(filepath.Join(dir, "incoming.aria2")))
+	return errors.Join(cleanTargetScratch(dir), os.RemoveAll(filepath.Join(dir, "ready")), os.RemoveAll(filepath.Join(dir, "pieces")), os.RemoveAll(filepath.Join(dir, "incoming.aria2")))
 }
 func (c *Client) DiscardMedia(id string) error {
 	if dir := c.mediaCache(id); dir != "" {
@@ -236,6 +239,9 @@ func (c *Client) DiscardMedia(id string) error {
 		if pieces != nil {
 			pieces.mu.Lock()
 			defer pieces.mu.Unlock()
+		}
+		if err := cleanTargetScratch(dir); err != nil {
+			return err
 		}
 		return os.RemoveAll(dir)
 	}
@@ -449,13 +455,13 @@ func mergeMedia(ctx context.Context, j *mediaJob) (string, error) {
 	if err := os.MkdirAll(j.spec.Directory, 0755); err != nil {
 		return "", downloadDirectoryError(err)
 	}
-	f, err := os.CreateTemp(j.spec.Directory, ".skiff-mux-*")
+	f, err := createTargetScratch(j)
 	if err != nil {
 		return "", downloadDirectoryError(err)
 	}
 	tmp := f.Name()
 	f.Close()
-	defer os.Remove(tmp)
+	defer cleanTargetScratch(j.dir)
 	args = append(args, "-c", "copy", "-movflags", "+faststart", "-f", "mp4", tmp)
 	cmd := exec.CommandContext(ctx, tool, args...)
 	out, err := cmd.StdoutPipe()
