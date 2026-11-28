@@ -64,6 +64,7 @@ func TestBrowserHeadersUseTheBrowserOrigin(t *testing.T) {
 		target, origin string
 		allowed        bool
 	}{
+		{"https://build_cache.example/file", "https://build_cache.example", true},
 		{"https://FILES.example:443/x", "https://files.example", true},
 		{"http://files.example:080/x", "http://files.example", true},
 		{"https://bücher.example/x", "https://xn--bcher-kva.example", true},

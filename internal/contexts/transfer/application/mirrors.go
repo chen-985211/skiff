@@ -44,6 +44,8 @@ func sameOrigin(a, b string) bool {
 	return origin != "" && origin == HTTPOrigin(y)
 }
 
+var browserHost = idna.New(idna.MapForLookup(), idna.StrictDomainName(false), idna.BidiRule())
+
 // HTTPOrigin normalizes browser and server URLs before scoping private headers.
 func HTTPOrigin(u *url.URL) string {
 	if u == nil || u.User != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") {
@@ -53,7 +55,7 @@ func HTTPOrigin(u *url.URL) string {
 	if ip, err := netip.ParseAddr(host); err == nil {
 		host = ip.String()
 	} else {
-		ascii, err := idna.Lookup.ToASCII(host)
+		ascii, err := browserHost.ToASCII(host)
 		if err != nil {
 			return ""
 		}
