@@ -27,7 +27,22 @@ async function selectedLinks(tab, frameId, plainText = "") {
         const range = selection.getRangeAt(0).cloneRange();
         const node = range.commonAncestorContainer;
         const root = node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
-        const isVisible = (link) => link.checkVisibility({ visibilityProperty: true });
+        const isVisible = (link) => {
+          const options = { visibilityProperty: true };
+          if (link.checkVisibility(options)) return true;
+          if (getComputedStyle(link).display !== "contents") return false;
+          for (const child of link.querySelectorAll("*")) {
+            if (range.intersectsNode(child) && child.checkVisibility(options)) return true;
+          }
+          if (getComputedStyle(link).visibility !== "visible") return false;
+          for (const child of link.childNodes) {
+            if (child.nodeType !== Node.TEXT_NODE || !range.intersectsNode(child)) continue;
+            const text = document.createRange();
+            text.selectNodeContents(child);
+            if (text.getClientRects().length) return true;
+          }
+          return false;
+        };
         const enclosing = root.closest?.("a[href]");
         if (enclosing) {
           return isVisible(enclosing) && /^https?:\/\//i.test(enclosing.href)
