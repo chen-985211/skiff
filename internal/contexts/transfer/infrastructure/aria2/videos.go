@@ -75,8 +75,6 @@ func (m mediaPage) manifest(ctx context.Context, address string) ([]byte, *url.U
 	return data, base, domain.MediaManifest{SourceVersion: version, SHA256: fmt.Sprintf("%x", sha256.Sum256(data))}, err
 }
 func (m mediaPage) thumbnail(ctx context.Context, source string) image.Image {
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
 	b, _, _, err := m.resource(ctx, source, 2<<20)
 	if err != nil {
 		return nil
@@ -94,6 +92,38 @@ func (m mediaPage) thumbnail(ctx context.Context, source string) image.Image {
 	dst := image.NewRGBA(image.Rect(0, 0, w, h))
 	draw.ApproxBiLinear.Scale(dst, dst.Bounds(), src, src.Bounds(), draw.Src, nil)
 	return dst
+}
+
+// Posters share one optional time budget after all playable formats have been found.
+func (m mediaPage) loadPosters(ctx context.Context, entries []videoEntry) {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	byURL := map[string][]int{}
+	for i, v := range entries {
+		if v.poster != "" {
+			byURL[v.poster] = append(byURL[v.poster], i)
+		}
+	}
+	jobs := make(chan string, len(byURL))
+	for url := range byURL {
+		jobs <- url
+	}
+	close(jobs)
+	var workers sync.WaitGroup
+	for range min(4, len(byURL)) {
+		workers.Go(func() {
+			for url := range jobs {
+				if ctx.Err() != nil {
+					return
+				}
+				poster := m.thumbnail(ctx, url)
+				for _, i := range byURL[url] {
+					entries[i].Poster = poster
+				}
+			}
+		})
+	}
+	workers.Wait()
 }
 
 var resLabel = regexp.MustCompile(`(?i)(?:^|[^0-9])([1-9][0-9]{1,3})p(?:$|[^a-z0-9])`)
@@ -134,8 +164,8 @@ func (m mediaPage) formats(ctx context.Context, s videoSource) ([]application.Vi
 	}
 	return nil, 0, nil, nil
 }
-func ReadVideos(ctx context.Context, source string, network application.NetworkSettings) ([]application.PageVideo, error) {
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+func ReadVideos(parent context.Context, source string, network application.NetworkSettings) ([]application.PageVideo, error) {
+	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
 	defer cancel()
 	m := mediaPage{sourceClient(application.TransferSpec{Network: network})}
 	page, err := url.Parse(source)
@@ -201,25 +231,20 @@ func ReadVideos(ctx context.Context, source string, network application.NetworkS
 						subtitle.Plan.SourcePage = source
 					}
 				}
-				if len(v.Formats) > 0 && v.poster != "" {
-					v.Poster = m.thumbnail(ctx, v.poster)
-				}
 			}
 		})
 	}
 	wg.Wait()
-	if ctx.Err() != nil {
-		return nil, application.Wrap(application.ErrAttachmentPageRead, ctx.Err())
-	}
 	entries = slices.DeleteFunc(entries, func(v videoEntry) bool { return len(v.Formats) == 0 })
 	if len(entries) == 1 {
 		v := &entries[0]
-		if v.poster == "" && fallback.poster != "" {
-			v.Poster = m.thumbnail(ctx, fallback.poster)
-		}
 		v.fillMetadata(fallback)
 		v.Target = v.Target || fallback.Target
 		v.Subtitles = append(v.Subtitles, fallback.Subtitles...)
+	}
+	m.loadPosters(ctx, entries)
+	if parent.Err() != nil || (ctx.Err() != nil && len(entries) == 0) {
+		return nil, application.Wrap(application.ErrAttachmentPageRead, ctx.Err())
 	}
 	pos := 0
 	if strings.HasSuffix(path.Dir(page.Path), "/video") {

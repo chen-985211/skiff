@@ -3,6 +3,7 @@
 package transfer_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"image"
@@ -13,6 +14,7 @@ import (
 	"skiff/internal/contexts/transfer/infrastructure/aria2"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestVideoPageMetadataAndExplicitSelection(t *testing.T) {
@@ -109,5 +111,26 @@ func TestOnlyPlayableVideoKeepsPageMetadataAndPlaceholder(t *testing.T) {
 		if strings.Contains(player, "track") && (!items[0].Target || len(items[0].Subtitles) != 1) {
 			t.Fatal("lost placeholder association", items)
 		}
+	}
+}
+
+func TestSlowPostersDoNotConsumeVideoDiscovery(t *testing.T) {
+	t.Parallel()
+	mux := http.NewServeMux()
+	mux.HandleFunc("/page", func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, "<html>")
+		for i := range 44 {
+			fmt.Fprintf(w, "<video src='v%d.mp4' poster='p%d.jpg'></video>", i, i)
+		}
+		fmt.Fprint(w, "</html>")
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { <-r.Context().Done() })
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
+	defer cancel()
+	vs, err := aria2.ReadVideos(ctx, srv.URL+"/page", application.NetworkSettings{})
+	if err != nil || len(vs) != 44 || vs[43].Formats[0].URL != srv.URL+"/v43.mp4" {
+		t.Fatalf("playable entries %d, %v", len(vs), err)
 	}
 }
