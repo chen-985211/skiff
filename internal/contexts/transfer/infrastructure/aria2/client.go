@@ -13,7 +13,7 @@ import (
 )
 
 func (c *Client) Enqueue(ctx context.Context, s application.TransferSpec) error {
-	if s.Media != nil || s.SubtitleOwnerID != "" {
+	if s.Media != nil || s.SubtitleOwnerID != "" || s.DirectVideo {
 		return c.enqueueMedia(ctx, s)
 	}
 	if s.TorrentHash != "" {

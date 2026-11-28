@@ -85,7 +85,7 @@ func (c *Client) enqueueMedia(ctx context.Context, s application.TransferSpec) e
 	if err := cleanTargetScratch(cache); err != nil {
 		return downloadDirectoryError(err)
 	}
-	if err := selectDirectAttempt(cache, s.SubtitleAttempt); err != nil {
+	if err := selectDirectAttempt(cache, s.DirectAttempt); err != nil {
 		return downloadDirectoryError(err)
 	}
 	entries, err := os.ReadDir(cache)
@@ -156,9 +156,18 @@ func (c *Client) RecheckMedia(id string) {
 // a paused input so the user can change the task's state during verification.
 func (c *Client) prepareMedia(ctx context.Context, j *mediaJob) (bool, error) {
 	cache, s := j.dir, j.spec
+	if s.DirectVideo {
+		if _, err := os.Stat(filepath.Join(cache, directInputJournal)); errors.Is(err, os.ErrNotExist) {
+			return true, c.enqueueFile(ctx, s)
+		} else if err != nil {
+			return false, downloadDirectoryError(err)
+		}
+		_, err := mediaInputReady(cache, true)
+		return false, err
+	}
 	if ready, err := os.Stat(filepath.Join(cache, "ready")); errors.Is(err, os.ErrNotExist) {
 		if s.Media == nil {
-			path := directCaptionPath(cache, s.SubtitleAttempt)
+			path := directCaptionPath(cache, s.DirectAttempt)
 			s.Directory, s.OutputName = filepath.Dir(path), filepath.Base(path)
 			return true, c.enqueueFile(ctx, s)
 		}
@@ -203,7 +212,12 @@ func (c *Client) checkReceipt(ctx context.Context, j *mediaJob, receipt publicat
 	pending.spec.Paused = true
 	var queued bool
 	if err == nil && filename == "" {
-		queued, err = c.prepareMedia(ctx, &pending)
+		if j.spec.DirectVideo {
+			err = c.recoverDirectInput(ctx, j)
+		}
+		if err == nil {
+			queued, err = c.prepareMedia(ctx, &pending)
+		}
 	}
 	c.media.mu.Lock()
 	defer c.media.mu.Unlock()
@@ -281,7 +295,7 @@ func (c *Client) AcknowledgeMedia(id string) error {
 	c.media.mu.Lock()
 	delete(c.media.pieces, dir)
 	c.media.mu.Unlock()
-	return errors.Join(cleanTargetScratch(dir), os.RemoveAll(filepath.Join(dir, "ready")), os.RemoveAll(filepath.Join(dir, "pieces")), os.RemoveAll(filepath.Join(dir, "incoming.aria2")), os.RemoveAll(filepath.Join(dir, "subtitle-source")), os.RemoveAll(filepath.Join(dir, "subtitle-source.aria2")), os.RemoveAll(filepath.Join(dir, "subtitle-restarts")))
+	return errors.Join(cleanTargetScratch(dir), os.RemoveAll(filepath.Join(dir, directInputJournal)), os.RemoveAll(filepath.Join(dir, "ready")), os.RemoveAll(filepath.Join(dir, "pieces")), os.RemoveAll(filepath.Join(dir, "incoming.aria2")), os.RemoveAll(filepath.Join(dir, "subtitle-source")), os.RemoveAll(filepath.Join(dir, "subtitle-source.aria2")), os.RemoveAll(filepath.Join(dir, "subtitle-restarts")))
 }
 func (c *Client) DiscardMedia(id string) error {
 	if dir := c.mediaCache(id); dir != "" {
@@ -346,7 +360,18 @@ func (g *mediaJobs) observe(all []application.Observation) []application.Observa
 		}
 		ready := false
 		if !j.checking && j.result == nil {
-			inputComplete := o.Status == "complete"
+			if j.spec.DirectVideo {
+				passthrough, err := j.observeDirectVideo(o)
+				if err != nil {
+					j.result = &application.Observation{ID: id, Name: j.spec.OutputName, Status: "error", Failure: string(application.CodeOf(err)), Error: err.Error()}
+				} else if passthrough {
+					if !found {
+						all = append(all, o)
+					}
+					continue
+				}
+			}
+			inputComplete := o.Status == "complete" && j.result == nil
 			if inputComplete {
 				// Only publication completes the public task.
 				o.Status = "active"
@@ -449,6 +474,9 @@ func (g *mediaJobs) fail(id string, code application.ErrorCode) {
 func mergeMedia(ctx context.Context, j *mediaJob) (string, error) {
 	if published, err := recoverPublishedMedia(ctx, j); published != "" || err != nil {
 		return published, err
+	}
+	if j.spec.DirectVideo {
+		return publishDirectVideo(ctx, j)
 	}
 	if j.spec.Media == nil {
 		return publishDirectSubtitle(ctx, j)

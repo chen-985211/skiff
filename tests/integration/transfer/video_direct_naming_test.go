@@ -1,0 +1,120 @@
+//go:build integration
+
+package transfer_test
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"skiff/internal/contexts/transfer/application"
+	"skiff/internal/contexts/transfer/infrastructure/persistence"
+)
+
+func TestDirectVideoCollisionRecoversUnconfirmedPublication(t *testing.T) {
+	for _, replaced := range []bool{false, true} {
+		t.Run(map[bool]string{false: "published", true: "replaced"}[replaced], func(t *testing.T) {
+			t.Parallel()
+			_, client, state := downloadServiceWithClient(t)
+			dir := t.TempDir()
+			repo := persistence.Repository{Path: filepath.Join(state, "direct-queue.json")}
+			var allow atomic.Bool
+			var serial int
+			nextID := func() string { serial++; return fmt.Sprintf("%016x", serial) }
+			svc := application.New(client, rejectCompletedQueue{Repository: repo, allow: &allow}, dir, nextID)
+			if err := svc.Open(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			gate := make(chan struct{})
+			release := sync.OnceFunc(func() { close(gate) })
+			var gets atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/clip.mp4" {
+					w.Header().Set("ETag", "\"movie\"")
+					if r.Method == "GET" {
+						select {
+						case <-gate:
+						case <-r.Context().Done():
+							return
+						}
+						gets.Add(1)
+					}
+					http.ServeContent(w, r, "video.mp4", time.Time{}, bytes.NewReader([]byte("movie data")))
+				} else {
+					fmt.Fprint(w, "caption")
+				}
+			}))
+			defer srv.Close()
+			defer release()
+			sel := application.VideoSelection{Title: "Clip", Format: application.VideoFormat{URL: srv.URL + "/clip.mp4", Extension: "mp4"}, Subtitle: &application.VideoSubtitle{URL: srv.URL + "/en.vtt", Language: "en", Extension: "vtt"}}
+			if _, err := svc.AddVideos(t.Context(), []application.VideoSelection{sel}, dir, 0, application.NetworkSettings{}); err != nil {
+				t.Fatal(err)
+			}
+			foreign := filepath.Join(dir, "Clip.en.vtt")
+			if err := os.WriteFile(foreign, []byte("previous caption"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			release()
+			for until := time.Now().Add(8 * time.Second); ; {
+				err := svc.Refresh(t.Context())
+				if errors.Is(err, os.ErrPermission) {
+					break
+				}
+				if err != nil || time.Now().After(until) {
+					t.Fatal("completion was not rejected", err)
+				}
+				time.Sleep(25 * time.Millisecond)
+			}
+			target := filepath.Join(dir, "Clip.1.mp4")
+			if data, err := os.ReadFile(target); err != nil || string(data) != "movie data" {
+				t.Fatal(string(data), err)
+			}
+			if replaced {
+				if err := os.WriteFile(target, []byte("user bytes"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			reopened := application.New(client, repo, dir, nextID)
+			if err := reopened.Open(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			for _, r := range reopened.Snapshot().Tasks {
+				if r.CanResume {
+					if err := reopened.Execute(t.Context(), r.ID, application.Resume); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			rows := reopened.Snapshot().Tasks
+			done := func(r application.TaskDTO) bool { return r.Status == "complete" || r.Status == "error" }
+			movie := awaitTask(t, reopened, rows[0].ID, done)
+			sub := awaitTask(t, reopened, rows[1].ID, done)
+			wanted, requests := "Clip.1", int32(1)
+			if replaced {
+				wanted, requests = "Clip.2", 2
+			}
+			if movie.Status != "complete" || sub.Status != "complete" || filepath.Base(movie.Path) != wanted+".mp4" || filepath.Base(sub.Path) != wanted+".en.vtt" || gets.Load() != requests {
+				t.Fatal(movie, sub, gets.Load())
+			}
+			if got, err := os.ReadFile(movie.Path); err != nil || string(got) != "movie data" {
+				t.Fatal(string(got), err)
+			}
+			if got, err := os.ReadFile(foreign); err != nil || string(got) != "previous caption" {
+				t.Fatal("changed preexisting subtitle", err)
+			}
+			if replaced {
+				if got, err := os.ReadFile(target); err != nil || string(got) != "user bytes" {
+					t.Fatal("changed user's replacement", err)
+				}
+			}
+		})
+	}
+}

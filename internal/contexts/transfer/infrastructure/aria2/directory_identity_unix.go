@@ -8,7 +8,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func directoryIdentity(path string) (string, error) {
+func fileIdentity(path string) (string, error) {
 	var stat unix.Stat_t
 	if err := unix.Stat(path, &stat); err != nil {
 		return "", err

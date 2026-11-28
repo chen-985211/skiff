@@ -18,7 +18,7 @@ import (
 )
 
 func TestLateVideoCollisionKeepsEarlySubtitlesWithTheirMovie(t *testing.T) {
-	for _, kind := range []string{"direct subtitles", "segmented subtitles", "occupied companion", "remove completed owner", "later subtitle", "recovered subtitle"} {
+	for _, kind := range []string{"direct subtitles", "segmented subtitles", "occupied companion", "remove completed owner", "later subtitle", "recovered subtitle", "later subtitle for direct movie"} {
 		t.Run(kind, func(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
@@ -29,11 +29,13 @@ func TestLateVideoCollisionKeepsEarlySubtitlesWithTheirMovie(t *testing.T) {
 			gotCaption := sync.OnceFunc(func() { close(delivered) })
 			const captions = "WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nLecture\n"
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if strings.HasSuffix(r.URL.Path, ".ts") {
-					select {
-					case <-gate:
-					case <-r.Context().Done():
-						return
+				if strings.HasSuffix(r.URL.Path, ".ts") || r.URL.Path == "/clip.mp4" {
+					if r.Method == "GET" {
+						select {
+						case <-gate:
+						case <-r.Context().Done():
+							return
+						}
 					}
 					http.ServeFile(w, r, segment)
 					return
@@ -52,8 +54,11 @@ func TestLateVideoCollisionKeepsEarlySubtitlesWithTheirMovie(t *testing.T) {
 				sub.Plan = &application.MediaPlan{WebVTT: true, Tracks: [][]string{{srv.URL + "/en.vtt"}}}
 			}
 			movie := application.VideoFormat{URL: srv.URL + "/film.m3u8", Extension: "mp4", Plan: &application.MediaPlan{Tracks: [][]string{{srv.URL + "/part.ts"}}}}
+			if kind == "later subtitle for direct movie" {
+				movie = application.VideoFormat{URL: srv.URL + "/clip.mp4", Extension: "mp4"}
+			}
 			dest := s.Snapshot().Directory
-			if kind == "later subtitle" {
+			if strings.HasPrefix(kind, "later subtitle") {
 				if _, err := s.AddVideos(t.Context(), []application.VideoSelection{{Title: "Clip", Format: movie}}, dest, 0, application.NetworkSettings{}); err != nil {
 					t.Fatal(err)
 				}
@@ -111,7 +116,7 @@ func TestLateVideoCollisionKeepsEarlySubtitlesWithTheirMovie(t *testing.T) {
 			}
 			original := filepath.Join(dest, "Clip.mp4")
 			foreign := original
-			if kind == "later subtitle" {
+			if strings.HasPrefix(kind, "later subtitle") {
 				foreign = filepath.Join(dest, "Clip.en.vtt")
 			}
 			if err := os.WriteFile(foreign, []byte("keep existing"), 0600); err != nil {
@@ -141,7 +146,7 @@ func TestLateVideoCollisionKeepsEarlySubtitlesWithTheirMovie(t *testing.T) {
 			if filepath.Base(video.Path) != wanted+".mp4" || filepath.Base(sidecar.Path) != wanted+".en.vtt" || err != nil || !strings.Contains(string(got), "Lecture") {
 				t.Fatal("subtitle published against the wrong movie", video, sidecar, err)
 			}
-			if _, err := os.Stat(filepath.Join(dest, "Clip.en.vtt")); kind != "later subtitle" && !os.IsNotExist(err) {
+			if _, err := os.Stat(filepath.Join(dest, "Clip.en.vtt")); !strings.HasPrefix(kind, "later subtitle") && !os.IsNotExist(err) {
 				t.Fatal("early subtitle is paired with the pre-existing movie", err)
 			}
 			if got, err := os.ReadFile(foreign); err != nil || string(got) != "keep existing" {

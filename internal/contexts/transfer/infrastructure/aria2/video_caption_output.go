@@ -47,12 +47,19 @@ func selectDirectAttempt(cache, attempt string) error {
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	for _, name := range []string{"ready", "output", "publishing.json", "acknowledged"} {
+	if err := clearDirectPublication(cache); err != nil {
+		return err
+	}
+	return persistence.WriteAtomic(marker, []byte(attempt))
+}
+
+func clearDirectPublication(cache string) error {
+	for _, name := range []string{"ready", "output", "publishing.json", "acknowledged", directInputJournal} {
 		if err := os.Remove(filepath.Join(cache, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 	}
-	return persistence.WriteAtomic(marker, []byte(attempt))
+	return nil
 }
 
 func directCaptionPath(cache, attempt string) string {
@@ -63,7 +70,7 @@ func directCaptionPath(cache, attempt string) string {
 }
 
 func publishDirectSubtitle(ctx context.Context, j *mediaJob) (string, error) {
-	src, err := os.Open(directCaptionPath(j.dir, j.spec.SubtitleAttempt))
+	src, err := os.Open(directCaptionPath(j.dir, j.spec.DirectAttempt))
 	if err != nil {
 		return "", downloadDirectoryError(err)
 	}

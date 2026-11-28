@@ -16,7 +16,7 @@ import (
 type targetScratch struct{ Directory, DirectoryID, Token string }
 
 func createTargetScratch(j *mediaJob) (*os.File, error) {
-	id, err := directoryIdentity(j.spec.Directory)
+	id, err := fileIdentity(j.spec.Directory)
 	if err != nil {
 		return nil, err
 	}
@@ -58,7 +58,7 @@ func cleanTargetScratch(cache string) error {
 }
 
 func (s targetScratch) remove() error {
-	id, err := directoryIdentity(s.Directory)
+	id, err := fileIdentity(s.Directory)
 	if err != nil {
 		return err
 	}

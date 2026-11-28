@@ -37,4 +37,8 @@ func (t *Task) BindSubtitle(ownerID, suffix string) {
 	t.record.SubtitleOwnerID, t.record.SubtitleSuffix = ownerID, suffix
 }
 
-func (r Record) HasMediaCache() bool { return r.Media != nil || r.SubtitleOwnerID != "" }
+func (r Record) DirectVideo() bool { return r.PageMedia && r.Media == nil && r.SubtitleFor == "" }
+
+func (r Record) HasMediaCache() bool {
+	return r.Media != nil || r.SubtitleOwnerID != "" || r.DirectVideo()
+}
