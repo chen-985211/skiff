@@ -295,6 +295,9 @@ func (c *Client) AcknowledgeMedia(id string) error {
 	c.media.mu.Lock()
 	delete(c.media.pieces, dir)
 	c.media.mu.Unlock()
+	if err := cleanVideoInputs(dir); err != nil {
+		return err
+	}
 	return errors.Join(cleanTargetScratch(dir), os.RemoveAll(filepath.Join(dir, directInputJournal)), os.RemoveAll(filepath.Join(dir, "ready")), os.RemoveAll(filepath.Join(dir, "pieces")), os.RemoveAll(filepath.Join(dir, "incoming.aria2")), os.RemoveAll(filepath.Join(dir, "subtitle-source")), os.RemoveAll(filepath.Join(dir, "subtitle-source.aria2")), os.RemoveAll(filepath.Join(dir, "subtitle-restarts")))
 }
 func (c *Client) DiscardMedia(id string) error {
@@ -309,7 +312,7 @@ func (c *Client) DiscardMedia(id string) error {
 			pieces.mu.Lock()
 			defer pieces.mu.Unlock()
 		}
-		if err := cleanTargetScratch(dir); err != nil {
+		if err := errors.Join(cleanTargetScratch(dir), cleanVideoInputs(dir)); err != nil {
 			return err
 		}
 		return os.RemoveAll(dir)

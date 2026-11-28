@@ -38,23 +38,30 @@ func createTargetScratch(j *mediaJob) (*os.File, error) {
 	return os.OpenFile(filepath.Join(dir, "payload"), os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
 }
 
+func readTargetScratch(cache string) (targetScratch, error) {
+	var s targetScratch
+	data, err := os.ReadFile(filepath.Join(cache, "scratch.json"))
+	if err != nil {
+		return s, err
+	}
+	if json.Unmarshal(data, &s) != nil || !filepath.IsAbs(s.Directory) || !receiptName(s.Token) || strings.ContainsAny(s.Token, "/\\\\") {
+		return s, fs.ErrInvalid
+	}
+	return s, nil
+}
+
 func cleanTargetScratch(cache string) error {
-	journal := filepath.Join(cache, "scratch.json")
-	data, err := os.ReadFile(journal)
+	s, err := readTargetScratch(cache)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	var s targetScratch
-	if json.Unmarshal(data, &s) != nil || !filepath.IsAbs(s.Directory) || !receiptName(s.Token) || strings.ContainsAny(s.Token, "/\\") {
-		return fs.ErrInvalid
-	}
 	if err := s.remove(); err != nil {
 		return err
 	}
-	return os.Remove(journal)
+	return os.Remove(filepath.Join(cache, "scratch.json"))
 }
 
 func (s targetScratch) remove() error {

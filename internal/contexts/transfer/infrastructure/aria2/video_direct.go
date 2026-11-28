@@ -109,6 +109,25 @@ func (j *mediaJob) originalDirectVideo() (string, error) {
 	if input.Directory != j.spec.Directory || input.DirectoryID != volume {
 		return "", fs.ErrInvalid
 	}
+	owned, err := j.ownedVideoInput()
+	if err != nil {
+		return "", err
+	}
+	if owned != "" {
+		file, err := os.Lstat(owned)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return "", err
+		}
+		if err == nil && file.Mode().IsRegular() && file.Size() == input.Size {
+			id, err := fileIdentity(owned)
+			if err != nil {
+				return "", err
+			}
+			if id == input.FileID {
+				return owned, nil
+			}
+		}
+	}
 	current, err := identifyVideo(input.Directory, input.Name)
 	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrInvalid) || err == nil && input != current {
 		return "", nil
@@ -146,7 +165,21 @@ func (j *mediaJob) moveDirectVideo(ctx context.Context, src, dest string) error 
 	if err := renameNew(src, dest); err == nil || errors.Is(err, fs.ErrExist) {
 		return err
 	}
-	return linkOrCopyNew(ctx, src, dest)
+	owned, err := j.ensureVideoInput()
+	if err != nil {
+		return err
+	}
+	if src != owned {
+		// An ordinary rename is safe inside the task's private directory.
+		// A later hard-link or copy fallback can leave only a private duplicate.
+		if err := os.Rename(src, owned); err != nil {
+			return err
+		}
+		if err := errors.Join(persistence.SyncDirectory(filepath.Dir(owned)), persistence.SyncDirectory(filepath.Dir(src))); err != nil {
+			return err
+		}
+	}
+	return publishNewFile(ctx, owned, dest)
 }
 
 // Called only after the receipt verifier proved the public output is absent

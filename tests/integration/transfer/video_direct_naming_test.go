@@ -104,6 +104,9 @@ func TestDirectVideoCollisionRecoversUnconfirmedPublication(t *testing.T) {
 			if movie.Status != "complete" || sub.Status != "complete" || filepath.Base(movie.Path) != wanted+".mp4" || filepath.Base(sub.Path) != wanted+".en.vtt" || gets.Load() != requests {
 				t.Fatal(movie, sub, gets.Load())
 			}
+			if _, err := os.Lstat(filepath.Join(dir, "Clip.mp4")); !os.IsNotExist(err) {
+				t.Fatal("obsolete public filename still pairs with a foreign subtitle", err)
+			}
 			if got, err := os.ReadFile(movie.Path); err != nil || string(got) != "movie data" {
 				t.Fatal(string(got), err)
 			}
