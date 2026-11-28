@@ -3,8 +3,10 @@
 package transfer_test
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -14,6 +16,30 @@ import (
 
 	"skiff/internal/contexts/transfer/application"
 )
+
+func TestReopeningMediaCacheReclaimsOnlyAbandonedPieces(t *testing.T) {
+	_, client, state := downloadServiceWithClient(t)
+	const id = "0000000000000001"
+	cache := filepath.Join(state, "media", id, "pieces")
+	if err := os.MkdirAll(cache, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"0-0", ".part-abandoned"} {
+		if err := os.WriteFile(filepath.Join(cache, name), []byte("cached bytes"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	spec := application.TransferSpec{ID: id, Directory: t.TempDir(), OutputName: "movie.mp4", Paused: true, Media: &application.MediaPlan{Tracks: [][]string{{"http://127.0.0.1/first", "http://127.0.0.1/next"}}}}
+	if err := client.Enqueue(t.Context(), spec); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(cache, ".part-abandoned")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("incomplete segment still occupies the cache: %v", err)
+	}
+	if b, err := os.ReadFile(filepath.Join(cache, "0-0")); err != nil || string(b) != "cached bytes" {
+		t.Fatalf("lost complete segment %q, %v", b, err)
+	}
+}
 
 func TestSegmentedVideoResumesAtInterruptedSegment(t *testing.T) {
 	dir := t.TempDir()

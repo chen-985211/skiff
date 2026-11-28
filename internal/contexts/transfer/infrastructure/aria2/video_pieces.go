@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -20,6 +21,37 @@ type mediaPieces struct {
 	dir   string
 	mu    sync.Mutex
 	bytes atomic.Int64
+}
+
+// Take ownership once per task in this engine session. Subsequent routes
+// share the writer lock and never reap a temporary file that is still open.
+func (g *mediaJobs) openPieces(cache string) (*mediaPieces, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if p := g.pieces[cache]; p != nil {
+		return p, nil
+	}
+	dir := filepath.Join(cache, "pieces")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return nil, err
+	}
+	files, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	for _, f := range files {
+		if f.Type().IsRegular() && strings.HasPrefix(f.Name(), ".part-") {
+			if err := os.Remove(filepath.Join(dir, f.Name())); err != nil {
+				return nil, err
+			}
+		}
+	}
+	p := &mediaPieces{dir: dir}
+	if g.pieces == nil {
+		g.pieces = make(map[string]*mediaPieces)
+	}
+	g.pieces[cache] = p
+	return p, nil
 }
 
 func (p *mediaPieces) path(track, part int) string {

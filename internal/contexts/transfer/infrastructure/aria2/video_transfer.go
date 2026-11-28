@@ -31,8 +31,9 @@ type mediaJob struct {
 	result    *application.Observation
 }
 type mediaJobs struct {
-	mu   sync.Mutex
-	jobs map[string]*mediaJob
+	mu     sync.Mutex
+	jobs   map[string]*mediaJob
+	pieces map[string]*mediaPieces
 }
 
 func (g *mediaJobs) stop(id string, remove bool) {
@@ -79,8 +80,8 @@ func (c *Client) enqueueMedia(ctx context.Context, s application.TransferSpec) e
 	if name := string(published); filepath.IsLocal(name) && filepath.Base(name) == name {
 		j.result = mediaComplete(s.ID, filepath.Join(s.Directory, name))
 	} else if ready, err := os.Stat(filepath.Join(cache, "ready")); errors.Is(err, os.ErrNotExist) {
-		j.pieces = &mediaPieces{dir: filepath.Join(cache, "pieces")}
-		if err := os.MkdirAll(j.pieces.dir, 0700); err != nil {
+		j.pieces, err = c.media.openPieces(cache)
+		if err != nil {
 			return downloadDirectoryError(err)
 		}
 		_, size, err := j.pieces.next(ctx, s.Media.Tracks)
@@ -119,6 +120,9 @@ func (c *Client) mediaCache(id string) string {
 }
 func (c *Client) DiscardMedia(id string) error {
 	if dir := c.mediaCache(id); dir != "" {
+		c.media.mu.Lock()
+		delete(c.media.pieces, dir)
+		c.media.mu.Unlock()
 		return os.RemoveAll(dir)
 	}
 	return nil
@@ -221,6 +225,7 @@ func (g *mediaJobs) finish(ctx context.Context, j *mediaJob) {
 		j.result = mediaComplete(j.spec.ID, filename)
 		_ = os.Remove(filepath.Join(j.dir, "ready"))
 		_ = os.RemoveAll(filepath.Join(j.dir, "pieces"))
+		delete(g.pieces, j.dir)
 		_ = os.Remove(filepath.Join(j.dir, "incoming.aria2"))
 	} else if ctx.Err() == nil {
 		j.result = &application.Observation{ID: j.spec.ID, Name: j.spec.OutputName, Status: "error", Failure: string(application.CodeOf(err))}
