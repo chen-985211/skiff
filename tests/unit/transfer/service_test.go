@@ -355,6 +355,9 @@ func TestMediaRemovalRetainsRetryWhenSaveOrCleanupFails(t *testing.T) {
 			if got := s.Snapshot().Tasks; len(got) != 1 || got[0].ID != r.ID {
 				t.Fatalf("no task left for retry, cache still present: %v", engine.cache[r.ID])
 			}
+			if failure == "save" && (!engine.cache[r.ID] || len(engine.commands) != 0) {
+				t.Fatal("failed queue write destroyed an otherwise retryable merge checkpoint")
+			}
 			repo.saveErr, engine.cleanupErr = nil, nil
 			if err := s.Execute(t.Context(), r.ID, application.Remove); err != nil {
 				t.Fatal(err)
@@ -363,5 +366,30 @@ func TestMediaRemovalRetainsRetryWhenSaveOrCleanupFails(t *testing.T) {
 				t.Fatal("retry left the queue or cache behind")
 			}
 		})
+	}
+}
+
+func TestInterruptedMediaRemovalFinishesAfterReopen(t *testing.T) {
+	dir := t.TempDir()
+	r := domain.Record{ID: "merging", URL: "https://example.test/clip", Directory: dir, Status: domain.Failed, Failure: string(application.ErrVideoTool), Media: &domain.MediaPlan{}}
+	repo := &fakeRepo{state: application.State{Tasks: []domain.Record{r}}}
+	engine := &removingMediaEngine{cache: map[string]bool{r.ID: true}, cleanupErr: errors.New("busy")}
+	open := func() *application.Service {
+		s := application.New(engine, repo, dir, func() string { return "unused" })
+		if err := s.Open(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	s := open()
+	if err := s.Execute(t.Context(), r.ID, application.Remove); err == nil {
+		t.Fatal("missing cleanup failure")
+	}
+	if row := s.Snapshot().Tasks[0]; row.CanRetry || row.CanRestart {
+		t.Fatal("pending deletion still offers merge retry")
+	}
+	engine.cleanupErr = nil
+	if row := open().Snapshot().Tasks; len(row) != 0 || engine.cache[r.ID] || len(repo.state.Tasks) != 0 {
+		t.Fatal("pending deletion did not finish on startup", row)
 	}
 }

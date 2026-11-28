@@ -150,7 +150,7 @@ type VideoRecovery struct {
 
 func videoRecovery(t domain.Task) VideoRecovery {
 	r := t.Record()
-	if r.Status != domain.Failed || r.Media == nil || !t.ResumeBlocked() {
+	if r.RemovalPending || r.Status != domain.Failed || r.Media == nil || !t.ResumeBlocked() {
 		return VideoRecovery{}
 	}
 	page := r.Media.SourcePage

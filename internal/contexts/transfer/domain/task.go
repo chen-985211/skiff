@@ -71,6 +71,7 @@ type SeedPolicy struct {
 }
 
 type Record struct {
+	RemovalPending                bool            `json:",omitempty"`
 	PageMedia                     bool            `json:",omitempty"`
 	SubtitleFor                   string          `json:",omitempty"`
 	Media                         *MediaPlan      `json:",omitempty"`
@@ -232,7 +233,12 @@ func Restore(record Record) Task {
 	return Task{record: record}
 }
 func (t Task) Record() Record { return t.record }
+func (t *Task) BeginRemoval() { t.record.RemovalPending = true }
+
 func (t Task) Allows(command Command) bool {
+	if t.record.RemovalPending {
+		return command == Remove
+	}
 	switch command {
 	case Prioritize:
 		return t.record.Status == Waiting && !t.nextInQueue

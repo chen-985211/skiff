@@ -217,9 +217,24 @@ func (s *Service) Open(ctx context.Context) error {
 	for _, o := range observations {
 		found[o.ID] = o
 	}
+	// A durable removal may have been interrupted after the engine stopped or
+	// the private cache was freed. Complete it before reconciling live transfers.
+	for i := len(s.tasks) - 1; i >= 0; i-- {
+		if s.tasks[i].Record().RemovalPending {
+			if err := s.removeTask(ctx, i); err != nil {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				s.tasks[i].MarkFailure(CodeOf(err), err.Error())
+			}
+		}
+	}
 	for i := range s.tasks {
 		task := &s.tasks[i]
 		r := task.Record()
+		if r.RemovalPending {
+			continue
+		}
 		if r.Status == domain.Complete || r.Status == domain.Failed {
 			// A force-saved aria2 session can resurrect terminal history as
 			// paused transfers. Remove only that runtime copy, never its files.
@@ -397,23 +412,36 @@ func (s *Service) execute(ctx context.Context, index int, command Command) error
 func (s *Service) removeTask(ctx context.Context, index int) error {
 	task := s.tasks[index]
 	r := task.Record()
+	if r.Media != nil && !r.RemovalPending {
+		s.tasks[index].BeginRemoval()
+		if err := s.persist(ctx); err != nil {
+			s.tasks[index] = task
+			return err
+		}
+		task = s.tasks[index]
+	}
+	if task.Record().RemovalPending {
+		s.forgetNetworkWait(r.ID)
+	}
 	if err := s.engine.Execute(ctx, r.ID, Remove); err != nil {
+		if task.Record().RemovalPending {
+			s.tasks[index].MarkFailure(CodeOf(err), err.Error())
+			return errors.Join(err, s.persist(ctx))
+		}
 		return err
 	}
 	s.forgetNetworkWait(r.ID)
 	if r.Media != nil {
 		if cache, ok := s.engine.(interface{ DiscardMedia(string) error }); ok {
 			if err := cache.DiscardMedia(r.ID); err != nil {
-				if r.Status != domain.Complete && r.Status != domain.Failed {
-					s.tasks[index].MarkFailure(ErrDirectoryUnavailable, err.Error())
-				}
+				s.tasks[index].MarkFailure(ErrDirectoryUnavailable, err.Error())
 				return errors.Join(Wrap(ErrDirectoryUnavailable, err), s.persist(ctx))
 			}
 		}
 	}
 	s.tasks = slices.Delete(s.tasks, index, index+1)
 	if err := s.persist(ctx); err != nil {
-		if r.Status != domain.Complete && r.Status != domain.Failed {
+		if task.Record().RemovalPending || r.Status != domain.Complete && r.Status != domain.Failed {
 			task.MarkFailure(ErrSaveQueue, err.Error())
 		}
 		s.tasks = slices.Insert(s.tasks, index, task)
@@ -502,7 +530,7 @@ func (s *Service) refresh(ctx context.Context) ([]domain.Record, error) {
 	for i := range s.tasks {
 		if o, ok := byID[s.tasks[i].Record().ID]; ok {
 			before := s.tasks[i].Record()
-			if before.Status == domain.Failed && s.tasks[i].ResumeBlocked() {
+			if before.RemovalPending || before.Status == domain.Failed && s.tasks[i].ResumeBlocked() {
 				continue
 			}
 			if o.NetworkInterrupted && o.Status == "error" && (before.Status == domain.Active || before.Status == domain.Waiting) &&
