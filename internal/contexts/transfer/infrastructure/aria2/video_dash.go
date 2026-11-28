@@ -5,6 +5,7 @@ import (
 	"encoding/xml"
 	"fmt"
 	"math"
+	"math/bits"
 	"net/url"
 	"regexp"
 	"skiff/internal/contexts/transfer/application"
@@ -76,6 +77,27 @@ func dashBase(parent *url.URL, ref string) *url.URL {
 }
 
 var dashVar = regexp.MustCompile(`\$(Number|Time|Bandwidth|RepresentationID)(?:%0([1-9][0-9]?)d)?\$|\$\$`)
+
+// Ceil to the first tick at or after the end of the period. The product can
+// exceed 64 bits even when the final timestamp fits comfortably in int64.
+func dashEndTick(duration time.Duration, scale, offset int64) (int64, bool) {
+	if duration <= 0 || offset < 0 {
+		return 0, false
+	}
+	hi, lo := bits.Mul64(uint64(duration), uint64(scale))
+	if hi >= uint64(time.Second) {
+		return 0, false
+	}
+	ticks, remainder := bits.Div64(hi, lo, uint64(time.Second))
+	limit := uint64(math.MaxInt64 - offset)
+	if ticks > limit || ticks == limit && remainder != 0 {
+		return 0, false
+	}
+	if remainder != 0 {
+		ticks++
+	}
+	return int64(ticks) + offset, true
+}
 
 func dashParts(base *url.URL, set dashSet, rep dashRep, duration time.Duration) []string {
 	if base == nil {
@@ -188,11 +210,19 @@ func dashParts(base *url.URL, set dashSet, rep dashRep, duration time.Duration) 
 		}
 		count := int64(p.R) + 1
 		if p.R < 0 {
-			end := int64(math.Ceil(float64(duration)*float64(scale)/float64(time.Second))) + tmpl.Offset
+			var end int64
 			if i+1 < len(points) && points[i+1].T != nil {
 				end = *points[i+1].T
+			} else {
+				var ok bool
+				if end, ok = dashEndTick(duration, scale, tmpl.Offset); !ok {
+					return nil
+				}
 			}
-			count = int64(math.Ceil(float64(end-stamp) / float64(p.D)))
+			if stamp < 0 || end <= stamp {
+				return nil
+			}
+			count = 1 + (end-stamp-1)/p.D
 		}
 		if count <= 0 || count > int64(maxMediaPieces-len(parts)) {
 			return nil
