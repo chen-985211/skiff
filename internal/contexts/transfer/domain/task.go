@@ -71,6 +71,7 @@ type SeedPolicy struct {
 }
 
 type Record struct {
+	SubtitleAttempt               string          `json:",omitempty"`
 	SubtitleOwnerID               string          `json:",omitempty"`
 	SubtitleSuffix                string          `json:",omitempty"`
 	DetachedPause                 bool            `json:",omitempty"`
@@ -203,6 +204,9 @@ func (t *Task) ConfirmSource(v SourceVersion) { t.record.Version, t.record.Sourc
 func (t *Task) MarkSourceChanged() { t.record.Failure = SourceChanged }
 
 func (t *Task) RestartAs(outputName string) {
+	if t.record.SubtitleOwnerID != "" && t.record.Media == nil {
+		t.record.SubtitleAttempt = outputName
+	}
 	t.PlanConnections(1, 0)
 	t.record.OutputName = outputName
 	t.record.Path, t.record.Error, t.record.Failure = "", "", ""

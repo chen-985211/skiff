@@ -2,7 +2,9 @@ package aria2
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -19,8 +21,15 @@ func (c *Client) BindSubtitleName(id, name string) {
 	}
 }
 
+func directCaptionPath(cache, attempt string) string {
+	if attempt == "" {
+		return filepath.Join(cache, "subtitle-source")
+	}
+	return filepath.Join(cache, "subtitle-restarts", fmt.Sprintf("%x", sha256.Sum256([]byte(attempt))))
+}
+
 func publishDirectSubtitle(ctx context.Context, j *mediaJob) (string, error) {
-	src, err := os.Open(filepath.Join(j.dir, "subtitle-source"))
+	src, err := os.Open(directCaptionPath(j.dir, j.spec.SubtitleAttempt))
 	if err != nil {
 		return "", downloadDirectoryError(err)
 	}

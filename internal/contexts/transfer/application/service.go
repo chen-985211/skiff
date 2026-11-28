@@ -34,6 +34,7 @@ type NetworkSettings = domain.NetworkSettings
 type DiskSettings = domain.DiskSettings
 type SeedPolicy = domain.SeedPolicy
 type TransferSpec struct {
+	SubtitleAttempt            string                                            `json:",omitempty"`
 	SubtitleSuffixes           []string                                          `json:",omitempty"`
 	SubtitleOwnerID            string                                            `json:",omitempty"`
 	ConfirmSource              func(context.Context, domain.SourceVersion) error `json:"-"`
@@ -178,7 +179,7 @@ func transferSpec(r domain.Record, paused bool) TransferSpec {
 	if r.Completed > 0 && r.Media == nil && r.TorrentHash == "" {
 		checkpointResource = r.Version.Resource
 	}
-	return TransferSpec{SubtitleOwnerID: r.SubtitleOwnerID, CheckpointResource: checkpointResource, PageMedia: r.PageMedia, Media: r.Media, Seed: r.Seed, PeerLimit: r.PeerLimit, TorrentHash: r.TorrentHash, SelectedFiles: r.SelectedFiles, Network: r.Network, DownloadLimit: r.DownloadLimit, Digest: digest, Disk: r.Disk, Headers: headers, FTPUser: r.FTPUser, FTPPassword: r.FTPPassword, ID: r.ID, URL: source, Directory: r.Directory, OutputName: name, Version: r.Version, ConnectionLimit: r.ConnectionLimit, Paused: paused}
+	return TransferSpec{SubtitleAttempt: r.SubtitleAttempt, SubtitleOwnerID: r.SubtitleOwnerID, CheckpointResource: checkpointResource, PageMedia: r.PageMedia, Media: r.Media, Seed: r.Seed, PeerLimit: r.PeerLimit, TorrentHash: r.TorrentHash, SelectedFiles: r.SelectedFiles, Network: r.Network, DownloadLimit: r.DownloadLimit, Digest: digest, Disk: r.Disk, Headers: headers, FTPUser: r.FTPUser, FTPPassword: r.FTPPassword, ID: r.ID, URL: source, Directory: r.Directory, OutputName: name, Version: r.Version, ConnectionLimit: r.ConnectionLimit, Paused: paused}
 }
 func (s *Service) Open(ctx context.Context) error {
 	s.mu.Lock()

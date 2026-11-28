@@ -151,7 +151,8 @@ func (c *Client) prepareMedia(ctx context.Context, j *mediaJob) (bool, error) {
 	cache, s := j.dir, j.spec
 	if ready, err := os.Stat(filepath.Join(cache, "ready")); errors.Is(err, os.ErrNotExist) {
 		if s.Media == nil {
-			s.Directory, s.OutputName = cache, "subtitle-source"
+			path := directCaptionPath(cache, s.SubtitleAttempt)
+			s.Directory, s.OutputName = filepath.Dir(path), filepath.Base(path)
 			return true, c.enqueueFile(ctx, s)
 		}
 		j.pieces, err = c.media.openPieces(cache)
@@ -231,7 +232,7 @@ func (c *Client) AcknowledgeMedia(id string) error {
 	c.media.mu.Lock()
 	delete(c.media.pieces, dir)
 	c.media.mu.Unlock()
-	return errors.Join(cleanTargetScratch(dir), os.RemoveAll(filepath.Join(dir, "ready")), os.RemoveAll(filepath.Join(dir, "pieces")), os.RemoveAll(filepath.Join(dir, "incoming.aria2")), os.RemoveAll(filepath.Join(dir, "subtitle-source")), os.RemoveAll(filepath.Join(dir, "subtitle-source.aria2")))
+	return errors.Join(cleanTargetScratch(dir), os.RemoveAll(filepath.Join(dir, "ready")), os.RemoveAll(filepath.Join(dir, "pieces")), os.RemoveAll(filepath.Join(dir, "incoming.aria2")), os.RemoveAll(filepath.Join(dir, "subtitle-source")), os.RemoveAll(filepath.Join(dir, "subtitle-source.aria2")), os.RemoveAll(filepath.Join(dir, "subtitle-restarts")))
 }
 func (c *Client) DiscardMedia(id string) error {
 	if dir := c.mediaCache(id); dir != "" {

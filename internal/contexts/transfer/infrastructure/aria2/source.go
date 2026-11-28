@@ -125,7 +125,7 @@ func responseVersion(resp *http.Response) domain.SourceVersion {
 func (c *Client) HasPartial(ctx context.Context, r domain.Record) (bool, error) {
 	path := r.Path
 	if r.SubtitleOwnerID != "" && r.Media == nil {
-		path = filepath.Join(c.mediaCache(r.ID), "subtitle-source")
+		path = directCaptionPath(c.mediaCache(r.ID), r.SubtitleAttempt)
 	}
 	if path == "" {
 		var status ariaTask
