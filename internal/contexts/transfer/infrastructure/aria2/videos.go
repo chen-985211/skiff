@@ -55,15 +55,18 @@ func (m mediaPage) resource(ctx context.Context, address string, limit int64) ([
 	}
 	res, err := m.client.Do(req)
 	if err != nil {
-		return nil, nil, domain.SourceVersion{}, application.Wrap(application.ErrAttachmentPageRead, err)
+		return nil, nil, domain.SourceVersion{}, application.Wrap(application.ErrVideoManifestRead, err)
 	}
 	defer res.Body.Close()
 	if res.StatusCode != 200 {
-		return nil, nil, domain.SourceVersion{}, application.ErrAttachmentPageRead
+		return nil, nil, domain.SourceVersion{}, application.ErrVideoManifestRead
 	}
 	b, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
-	if err != nil || int64(len(b)) > limit {
-		return nil, nil, domain.SourceVersion{}, application.ErrAttachmentPageSize
+	if err != nil {
+		return nil, nil, domain.SourceVersion{}, application.Wrap(application.ErrVideoManifestRead, err)
+	}
+	if int64(len(b)) > limit {
+		return nil, nil, domain.SourceVersion{}, application.ErrVideoManifestSize
 	}
 	version := responseVersion(res)
 	version.Resource = address

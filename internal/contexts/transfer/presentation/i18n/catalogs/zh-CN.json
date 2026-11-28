@@ -18,6 +18,8 @@
   "video.rediscoverReason": "无法继续使用已有分段。已保留原下载，可重新查找并选择视频。",
   "video.sourceChanged": "视频来源已变化。原下载已保留，可重新查找视频。",
   "video.retryMerge": "重试合并",
+  "error.videoManifestRead": "无法读取视频清单，请稍后重试。",
+  "error.videoManifestSize": "视频清单超过 2 MiB。",
   "error.videoSource": "此视频来源暂不支持。请选择公开的点播视频。",
   "error.videoMerge": "视频合并失败，下载内容已保留，可重试合并。",
   "error.videoTool": "合并需要 FFmpeg。安装 FFmpeg 后点「重试合并」。",

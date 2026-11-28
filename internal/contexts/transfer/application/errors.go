@@ -25,6 +25,8 @@ const (
 
 // Application and adapter errors exposed by the transfer use cases.
 const (
+	ErrVideoManifestRead          ErrorCode = "VIDEO_MANIFEST_READ_FAILED"
+	ErrVideoManifestSize          ErrorCode = "VIDEO_MANIFEST_TOO_LARGE"
 	ErrVideoSource                ErrorCode = "VIDEO_SOURCE_UNSUPPORTED"
 	ErrVideoMerge                 ErrorCode = "VIDEO_MERGE_FAILED"
 	ErrVideoTool                  ErrorCode = "VIDEO_MERGE_TOOL_MISSING"
@@ -160,7 +162,7 @@ func IsExpected(code ErrorCode) bool {
 		ErrTorrentDestinationType, ErrTorrentDestinationConflict, ErrTorrentMoveConflict, ErrTorrentSourceEmpty, ErrTorrentSourceChanged,
 		ErrTorrentDestinationChanged, ErrTorrentFileMissing, ErrTorrentFileMismatch, ErrTorrentFileChanged, ErrTorrentHashChanged,
 		ErrTorrentName, ErrTorrentPath, ErrTorrentFileList, ErrTorrentPieces,
-		ErrEmptySubscription, ErrAttachmentPageURL, ErrAttachmentPageType, ErrAttachmentPageSize:
+		ErrEmptySubscription, ErrVideoManifestSize, ErrAttachmentPageURL, ErrAttachmentPageType, ErrAttachmentPageSize:
 		return true
 	default:
 		return false
