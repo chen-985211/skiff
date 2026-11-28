@@ -12,24 +12,22 @@ func CopyNewFile(dest string, source io.Reader) error {
 	if err != nil {
 		return err
 	}
-	_, err = io.Copy(out, source)
-	err = errors.Join(err, out.Sync())
+	if _, err = io.Copy(out, source); err != nil {
+		// This portable fallback cannot unlink by handle. A pathname may
+		// already belong to another writer, even immediately after Lstat.
+		return errors.Join(err, out.Close())
+	}
+	err = out.Sync()
 	// Some filesystems (including exFAT) assign the stable file identity
 	// only after allocating the first cluster. Inspect the written handle.
 	created, identityErr := out.Stat()
 	err = errors.Join(err, identityErr, out.Close())
-	if identityErr != nil {
+	if err != nil {
 		return err
 	}
 	current, statErr := os.Lstat(dest)
 	if statErr == nil && os.SameFile(created, current) {
-		if err != nil {
-			_ = os.Remove(dest)
-		}
-		return err
-	}
-	if err != nil {
-		return err
+		return nil
 	}
 	if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
 		return statErr

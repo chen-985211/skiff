@@ -16,7 +16,7 @@ import (
 	"skiff/internal/contexts/transfer/infrastructure/persistence"
 )
 
-func TestExclusiveCopyCleansOnlyItsOwnPartialFile(t *testing.T) {
+func TestExclusiveCopyPreservesDestinationOnFailure(t *testing.T) {
 	for _, scenario := range []struct{ replace, interrupt bool }{{false, true}, {true, true}, {true, false}} {
 		replace := scenario.replace
 		dest := filepath.Join(t.TempDir(), "output.mp4")
@@ -57,7 +57,11 @@ func TestExclusiveCopyCleansOnlyItsOwnPartialFile(t *testing.T) {
 			t.Fatalf("copy result %v, want %v", err, wantErr)
 		}
 		got, err := os.ReadFile(dest)
-		if replace && (err != nil || string(got) != "someone else's file") || !replace && !errors.Is(err, os.ErrNotExist) {
+		want := "partial data"
+		if replace {
+			want = "someone else's file"
+		}
+		if err != nil || string(got) != want {
 			t.Fatalf("replacement=%t, output %q, %v", replace, got, err)
 		}
 	}
