@@ -68,7 +68,7 @@ func (c *Client) Enqueue(ctx context.Context, s application.TransferSpec) error 
 	if err := engineNetwork(s, options); err != nil {
 		return err
 	}
-	if needsLocalRoute(s) {
+	if s.ConfirmSource != nil || needsLocalRoute(s) {
 		var err error
 		source, err = c.routes.register(s, nil)
 		if err != nil {
@@ -228,6 +228,8 @@ func (c *Client) Observe(ctx context.Context) ([]application.Observation, error)
 					u, e := url.Parse(entry.URI)
 					if e == nil && u.Hostname() == "127.0.0.1" && strings.HasPrefix(u.Path, "/_skiff_transfer/") {
 						o.LocalRoute = true
+					} else if e == nil && (u.Scheme == "http" || u.Scheme == "https") {
+						o.DirectHTTP = true
 					}
 				}
 			}

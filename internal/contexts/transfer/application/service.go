@@ -34,6 +34,7 @@ type NetworkSettings = domain.NetworkSettings
 type DiskSettings = domain.DiskSettings
 type SeedPolicy = domain.SeedPolicy
 type TransferSpec struct {
+	ConfirmSource              func(context.Context, domain.SourceVersion) error `json:"-"`
 	CheckpointResource         string
 	PageMedia                  bool
 	Media                      *MediaPlan
@@ -58,7 +59,7 @@ type Observation struct {
 	MergeProgress                 float64
 	Merging                       bool
 	Seeding                       bool
-	LocalRoute                    bool
+	DirectHTTP, LocalRoute        bool
 	HTTPRejected                  bool
 	NetworkInterrupted            bool
 	NextInQueue                   bool
@@ -226,7 +227,7 @@ func (s *Service) Open(ctx context.Context) error {
 			}
 			continue
 		}
-		if o, ok := found[r.ID]; ok && (r.Media != nil || r.Headers != "" || o.LocalRoute || r.Status == domain.WaitingNetwork) {
+		if o, ok := found[r.ID]; ok && (r.Media != nil || r.Headers != "" || o.LocalRoute || o.DirectHTTP && r.TorrentHash == "" || r.Status == domain.WaitingNetwork) {
 			// Recreate expired loopback routes and interrupted transfers in the paused startup queue.
 			if err := s.engine.Execute(ctx, r.ID, Remove); err != nil {
 				return err

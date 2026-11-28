@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"net/url"
+	"skiff/internal/contexts/transfer/domain"
 	"slices"
 	"strings"
 	"time"
@@ -193,6 +194,12 @@ func (s *Service) enqueue(ctx context.Context, spec TransferSpec) error {
 			spec.BT.MaxPeers = spec.PeerLimit
 		}
 		spec.Trackers = s.trackers()
+	}
+	if spec.Media == nil && spec.TorrentHash == "" && (strings.HasPrefix(spec.URL, "http://") || strings.HasPrefix(spec.URL, "https://")) {
+		id := spec.ID
+		spec.ConfirmSource = func(ctx context.Context, actual domain.SourceVersion) error {
+			return s.confirmSource(ctx, id, actual)
+		}
 	}
 	return s.engine.Enqueue(ctx, spec)
 }

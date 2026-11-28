@@ -312,3 +312,60 @@ func TestSlowOnlineSourceCanPassRecoveryProbe(t *testing.T) {
 		t.Fatalf("online slow source was treated as offline: %t, %v", ready, err)
 	}
 }
+
+func TestCheckpointUsesFirstDataResponseAcrossRedirects(t *testing.T) {
+	for _, mode := range []string{"different HEAD", "unavailable HEAD", "manual pause"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			var switched atomic.Bool
+			original := bytes.Repeat([]byte("original"), 384<<10)
+			other := bytes.Repeat([]byte("replaced"), 384<<10)
+			src := recoverySource{handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/file.bin" {
+					if r.Method == http.MethodHead && mode == "unavailable HEAD" {
+						http.NotFound(w, r)
+						return
+					}
+					target := "/b/file.bin"
+					if switched.Load() || r.Method == http.MethodHead && mode == "different HEAD" {
+						target = "/a/file.bin"
+					}
+					http.Redirect(w, r, target, http.StatusFound)
+					return
+				}
+				data := original
+				if r.URL.Path == "/a/file.bin" {
+					data = other
+				}
+				w.Header().Set("ETag", `"1"`)
+				http.ServeContent(slowWriter{w, r.Context()}, r, "file.bin", time.Time{}, bytes.NewReader(data))
+			})}
+			src.connect(t)
+			s := downloadService(t)
+			if _, err := s.Add(t.Context(), src.server.URL+"/file.bin", s.Snapshot().Directory); err != nil {
+				t.Fatal(err)
+			}
+			id := s.Snapshot().Tasks[0].ID
+			awaitTask(t, s, id, func(r application.TaskDTO) bool { return r.Status == "active" && r.Completed >= 512<<10 })
+			if mode == "manual pause" {
+				if err := s.Execute(t.Context(), id, application.Pause); err != nil {
+					t.Fatal(err)
+				}
+				awaitTask(t, s, id, func(r application.TaskDTO) bool { return r.CanResume })
+				switched.Store(true)
+				if err := s.Execute(t.Context(), id, application.Resume); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				src.disconnect()
+				awaitTask(t, s, id, func(r application.TaskDTO) bool { return r.Status == "waiting_network" })
+				switched.Store(true)
+				src.connect(t)
+			}
+			row := awaitTask(t, s, id, func(r application.TaskDTO) bool { return r.Status == "error" || r.Status == "complete" })
+			if row.Failure != application.FailureSourceChanged || !row.CanRestart {
+				t.Fatalf("mixed redirect targets: %+v", row)
+			}
+		})
+	}
+}

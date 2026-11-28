@@ -89,6 +89,7 @@ type Record struct {
 	FTPPassword                   string          `json:",omitempty"`
 	RequestedConnections          int             `json:",omitempty"`
 	ConnectionLimit               int             `json:",omitempty"`
+	SourceConfirmed               bool            `json:",omitempty"`
 	Version                       SourceVersion
 	ID                            string
 	URL                           string
@@ -180,7 +181,9 @@ func (t *Task) PlanConnections(requested int, rangeBytes int64) {
 
 func (t *Task) SetOutputName(name string) { t.record.OutputName = name; t.record.Name = name }
 
-func (t *Task) SetVersion(v SourceVersion) { t.record.Version = v }
+func (t *Task) SetVersion(v SourceVersion) { t.record.Version, t.record.SourceConfirmed = v, false }
+
+func (t *Task) ConfirmSource(v SourceVersion) { t.record.Version, t.record.SourceConfirmed = v, true }
 
 func (t *Task) MarkSourceChanged() { t.record.Failure = SourceChanged }
 

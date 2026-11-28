@@ -104,3 +104,38 @@ func (s *Service) checkNetwork(ctx context.Context, probe recoveryProbe) error {
 	delete(s.networkWait, id)
 	return s.persist(ctx)
 }
+
+// Persist the identity of the first data response before forwarding any bytes.
+// HEAD is a hint for planning and cannot establish which URL supplied the checkpoint.
+func (s *Service) confirmSource(ctx context.Context, id string, actual domain.SourceVersion) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	i := slices.IndexFunc(s.tasks, func(t domain.Task) bool { return t.Record().ID == id })
+	if i < 0 {
+		return context.Canceled
+	}
+	task := &s.tasks[i]
+	r := task.Record()
+	if r.SourceConfirmed || r.Completed > 0 {
+		expected := r.Version
+		if expected.Resource == "" {
+			expected.Resource = transferSpec(r, false).URL
+		}
+		if expected.Resource != actual.Resource || expected.Changed(actual) {
+			return domain.ErrorCode(domain.SourceChanged)
+		}
+		if r.SourceConfirmed {
+			return nil
+		}
+	}
+	previous := *task
+	task.ConfirmSource(actual)
+	if err := s.persist(ctx); err != nil {
+		*task = previous
+		return err
+	}
+	return nil
+}

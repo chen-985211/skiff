@@ -19,10 +19,12 @@ import (
 
 // aria2 applies custom headers to every redirect. For requests with private
 // fields, resolve redirects here and stream the final response back to aria2.
-// Ordinary downloads go directly through the engine.
+// A managed HTTP transfer also confirms the identity of each data response here.
 type downloadRoute struct {
-	spec   application.TransferSpec
-	pieces *mediaPieces
+	lifetime context.Context
+	cancel   context.CancelFunc
+	spec     application.TransferSpec
+	pieces   *mediaPieces
 }
 
 type downloadRoutes struct {
@@ -55,7 +57,8 @@ func (g *downloadRoutes) register(s application.TransferSpec, pieces *mediaPiece
 	g.revoke(s.ID)
 	token := rand.Text()
 	g.byID[s.ID] = token
-	g.byToken[token] = downloadRoute{s, pieces}
+	lifetime, cancel := context.WithCancel(context.Background())
+	g.byToken[token] = downloadRoute{lifetime, cancel, s, pieces}
 	return g.base + "/_skiff_transfer/" + token, nil
 }
 func (g *downloadRoutes) remove(id string) {
@@ -67,6 +70,9 @@ func (g *downloadRoutes) remove(id string) {
 
 // Caller holds mu. Revoke the private URL independently of its stopped result.
 func (g *downloadRoutes) revoke(id string) {
+	if route, ok := g.byToken[g.byID[id]]; ok {
+		route.cancel()
+	}
 	delete(g.byToken, g.byID[id])
 	delete(g.byID, id)
 }
@@ -128,6 +134,11 @@ func (g *downloadRoutes) serve(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	ctx, cancel := context.WithCancel(route.lifetime)
+	defer cancel()
+	stop := context.AfterFunc(r.Context(), cancel)
+	defer stop()
+	r = r.WithContext(ctx)
 	if s.Media != nil {
 		if err := route.pieces.serve(w, r, s); err != nil {
 			if code := application.CodeOf(err); code != application.ErrUnexpected && r.Context().Err() == nil {
@@ -169,10 +180,16 @@ func (g *downloadRoutes) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	defer resp.Body.Close()
 	// A redirect may change between the recovery probe and aria2's actual range request.
-	if s.CheckpointResource != "" && (resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusPartialContent) {
+	if r.Method == http.MethodGet && (resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusPartialContent) {
 		current := responseVersion(resp)
-		if current.Resource != s.CheckpointResource || s.Version.Changed(current) {
-			g.recordFailure(s.ID, token, domain.SourceChanged)
+		var confirmErr error
+		if s.ConfirmSource != nil {
+			confirmErr = s.ConfirmSource(ctx, current)
+		} else if s.CheckpointResource != "" && (current.Resource != s.CheckpointResource || s.Version.Changed(current)) {
+			confirmErr = domain.ErrorCode(domain.SourceChanged)
+		}
+		if confirmErr != nil {
+			g.recordFailure(s.ID, token, application.CodeOf(confirmErr))
 			w.WriteHeader(http.StatusPreconditionFailed)
 			return
 		}
