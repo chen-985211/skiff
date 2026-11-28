@@ -28,7 +28,8 @@ func (c *Client) enqueueFile(ctx context.Context, s application.TransferSpec) er
 	}
 	options := map[string]string{"gid": s.ID, "dir": s.Directory, "pause": strconv.FormatBool(s.Paused)}
 	if s.PageMedia {
-		options["force-save"] = "false"
+		// Direct videos keep the engine's completion bitmap until publication.
+		options["force-save"] = strconv.FormatBool(s.DirectVideo)
 	}
 	options["max-download-limit"] = strconv.FormatInt(s.DownloadLimit, 10)
 	options["min-split-size"] = strconv.FormatInt(s.Disk.SplitBytes(), 10)

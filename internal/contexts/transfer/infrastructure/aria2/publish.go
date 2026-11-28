@@ -203,6 +203,9 @@ func publishMediaOutput(ctx context.Context, j *mediaJob, tmp string) (string, e
 	if err != nil {
 		return "", downloadDirectoryError(err)
 	}
+	if j.spec.DirectVideo && j.spec.Digest != "" && digest != j.spec.Digest {
+		return "", application.ErrDownloadChecksum
+	}
 	intent := publicationIntent{Size: size, SHA256: digest}
 	if j.legacyOutput != "" {
 		intent.Name = j.legacyOutput

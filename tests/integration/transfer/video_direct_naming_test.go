@@ -4,6 +4,7 @@ package transfer_test
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -19,6 +20,7 @@ import (
 
 	"skiff/internal/contexts/transfer/application"
 	"skiff/internal/contexts/transfer/domain"
+	"skiff/internal/contexts/transfer/infrastructure/aria2"
 	"skiff/internal/contexts/transfer/infrastructure/persistence"
 )
 
@@ -122,6 +124,94 @@ func TestDirectVideoCollisionRecoversUnconfirmedPublication(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestDirectVideoRestartsBetweenDownloadAndFirstPoll(t *testing.T) {
+	for _, chunked := range []bool{false, true} {
+		t.Run(fmt.Sprintf("chunked=%t", chunked), func(t *testing.T) {
+			t.Parallel()
+			reopenUnpolledVideo(t, chunked)
+		})
+	}
+}
+
+func reopenUnpolledVideo(t *testing.T, chunked bool) {
+	t.Helper()
+	body := bytes.Repeat([]byte("local video frame"), 160000)
+	var gets atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && gets.Add(1) > 1 {
+			http.NotFound(w, r)
+			return
+		}
+		if chunked {
+			w.(http.Flusher).Flush()
+			if r.Method == http.MethodGet {
+				_, _ = w.Write(body)
+			}
+		} else {
+			http.ServeContent(w, r, "clip.mp4", time.Time{}, bytes.NewReader(body))
+		}
+	}))
+	defer server.Close()
+	state, dir := t.TempDir(), t.TempDir()
+	binary, err := aria2.FindBinary()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const id = "0123456789abcdef"
+	open := func() (*application.Service, func()) {
+		t.Helper()
+		proc, err := aria2.Start(t.Context(), state, binary)
+		if err != nil {
+			t.Fatal(err)
+		}
+		closeProcess := sync.OnceFunc(func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if err := proc.Close(ctx); err != nil {
+				t.Error(err)
+			}
+		})
+		t.Cleanup(closeProcess)
+		s := application.New(proc.Client, persistence.Repository{Path: filepath.Join(state, "tasks.json")}, dir, func() string { return id })
+		if err := s.Open(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		return s, closeProcess
+	}
+	s, stop := open()
+	sel := application.VideoSelection{Title: "Clip", Format: application.VideoFormat{URL: server.URL + "/clip.mp4", Extension: "mp4"}}
+	if _, err := s.AddVideos(t.Context(), []application.VideoSelection{sel}, dir, 0, application.NetworkSettings{}); err != nil {
+		t.Fatal(err)
+	}
+	rpc := testAria2RPC(t, state)
+	for deadline := time.Now().Add(8 * time.Second); ; {
+		var raw struct{ Status string }
+		rpc("tellStatus", &raw, id, []string{"status"})
+		if raw.Status == "complete" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("download did not finish", raw.Status)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	stop()
+	if !chunked {
+		// Recover using only the on-disk checkpoint, as after an unclean exit.
+		if err := os.Remove(filepath.Join(state, "media", id, "ready")); err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+	}
+	s, _ = open()
+	if err := s.Execute(t.Context(), id, application.Resume); err != nil {
+		t.Fatal(err)
+	}
+	end := awaitTask(t, s, id, func(v application.TaskDTO) bool { return v.Status == "complete" || v.Status == "error" })
+	if got, err := os.ReadFile(end.Path); err != nil || end.Status != "complete" || !bytes.Equal(got, body) || gets.Load() != 1 {
+		t.Fatalf("complete private input lost after restart: %s, %s, GETs=%d, read=%v", end.Status, end.Failure, gets.Load(), err)
 	}
 }
 

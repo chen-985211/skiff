@@ -170,6 +170,9 @@ func (p *Process) Close(ctx context.Context) error {
 	if err := p.Client.call(ctx, "aria2.forcePauseAll", nil, nil); err != nil {
 		failures = append(failures, err)
 	}
+	if err := p.Client.saveUnpolledDirectVideos(ctx); err != nil {
+		failures = append(failures, err)
+	}
 	if err := p.Client.call(ctx, "aria2.saveSession", nil, nil); err != nil {
 		failures = append(failures, err)
 	}

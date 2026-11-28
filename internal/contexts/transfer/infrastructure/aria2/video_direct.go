@@ -70,6 +70,18 @@ func (c *Client) prepareDirectVideo(ctx context.Context, j *mediaJob) (bool, err
 		if err != nil {
 			return false, downloadDirectoryError(err)
 		}
+		if resume {
+			complete, err := completeVideoCheckpoint(path)
+			if err != nil {
+				return false, downloadDirectoryError(err)
+			}
+			if complete {
+				if _, err := mediaInputReady(j.dir, true); err != nil {
+					return false, downloadDirectoryError(err)
+				}
+				return false, nil
+			}
+		}
 	}
 	if !resume {
 		if err := resetVideoInput(path); err != nil {
