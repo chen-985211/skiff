@@ -46,10 +46,10 @@ func TestReopeningMediaCacheReclaimsOnlyAbandonedPieces(t *testing.T) {
 func TestSegmentedVideoResumesAtInterruptedSegment(t *testing.T) {
 	dir := t.TempDir()
 	mediaTool(t, "ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=128x96:rate=8", "-t", "3", "-c:v", "libx264", "-g", "8", "-sc_threshold", "0", "-f", "hls", "-hls_time", "1", filepath.Join(dir, "film.m3u8"))
-	for _, mode := range []string{"pause", "offline", "head-missing-tag", "gzip-vary", "gzip-only recovery", "gzip without range"} {
+	for _, mode := range []string{"pause", "offline", "head-missing-tag", "gzip-vary", "gzip-only recovery", "gzip without range", "range rejected"} {
 		t.Run(mode, func(t *testing.T) {
 			var firstGets, conditionalGets atomic.Int32
-			gzipVariant := mode == "gzip-vary" || mode == "gzip without range"
+			gzipVariant := mode == "gzip-vary" || mode == "gzip without range" || mode == "range rejected"
 			var online atomic.Bool
 			var once sync.Once
 			second := make(chan struct{})
@@ -85,6 +85,10 @@ func TestSegmentedVideoResumesAtInterruptedSegment(t *testing.T) {
 						w.Header().Set("Vary", "Accept-Encoding")
 						if r.Method == http.MethodHead {
 							w.WriteHeader(http.StatusMethodNotAllowed)
+							return
+						}
+						if mode == "range rejected" && r.Header.Get("Range") != "" {
+							w.WriteHeader(http.StatusNotAcceptable)
 							return
 						}
 						if r.Header.Get("Accept-Encoding") == "gzip" && (mode != "gzip without range" || r.Header.Get("Range") == "") {
@@ -143,7 +147,7 @@ func TestSegmentedVideoResumesAtInterruptedSegment(t *testing.T) {
 			if task.Status != "complete" {
 				t.Fatal(task)
 			}
-			if mode == "gzip without range" && conditionalGets.Load() != 1 {
+			if (mode == "gzip without range" || mode == "range rejected") && conditionalGets.Load() != 1 {
 				t.Errorf("expected one full conditional verification, got %d", conditionalGets.Load())
 			}
 			if n := firstGets.Load(); n != 1 {

@@ -175,41 +175,37 @@ func (p cachedPieceCheck) verify(ctx context.Context, client *http.Client, trans
 			return err
 		}
 		resp.Body.Close()
-		switch resp.StatusCode {
-		case http.StatusMethodNotAllowed, http.StatusNotImplemented, http.StatusForbidden, http.StatusRequestedRangeNotSatisfiable:
-			if !fullGet {
+		if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusPartialContent {
+			// A CDN may reject HEAD or a range even when a normal GET works.
+			// Honour upstream backoff without making additional requests.
+			if !fullGet && sourceBackoff(resp) == nil {
 				continue
 			}
-		case http.StatusPreconditionFailed:
-			if !fullGet {
-				continue
-			}
-			if resp.Request.URL.String() != v.Resource {
-				return p.compareContents(ctx, client, transfer)
-			}
-			return domain.ErrorCode(domain.SourceChanged)
-		case http.StatusOK, http.StatusPartialContent:
-			current := responseVersion(resp)
-			if current.Resource != v.Resource {
-				// Entity tags belong to a resource. Rotating CDN links can
-				// still be adopted when the actual bytes match our checkpoint.
-				return p.compareContents(ctx, client, transfer)
-			}
-			if v.Changed(current) {
-				if !fullGet {
-					continue
+			if resp.StatusCode == http.StatusPreconditionFailed {
+				if resp.Request.URL.String() != v.Resource {
+					return p.compareContents(ctx, client, transfer)
 				}
 				return domain.ErrorCode(domain.SourceChanged)
 			}
-			if v.ETag != "" && current.ETag == "" || v.LastModified != "" && current.LastModified == "" {
-				if !fullGet {
-					continue
-				}
-				return domain.ErrorCode(domain.CheckpointUnverified)
-			}
+			return mediaStatusError(resp)
+		}
+		current := responseVersion(resp)
+		if current.Resource != v.Resource {
+			// Entity tags belong to a resource. Rotating CDN links can still
+			// be adopted when the actual bytes match our checkpoint.
+			return p.compareContents(ctx, client, transfer)
+		}
+		changed := v.Changed(current)
+		missing := v.ETag != "" && current.ETag == "" || v.LastModified != "" && current.LastModified == ""
+		if !changed && !missing {
 			return nil
 		}
-		return mediaStatusError(resp)
+		if fullGet {
+			if changed {
+				return domain.ErrorCode(domain.SourceChanged)
+			}
+			return domain.ErrorCode(domain.CheckpointUnverified)
+		}
 	}
 	return application.ErrVideoSource
 }
