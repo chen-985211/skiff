@@ -259,3 +259,23 @@ func TestCompletedMediaInputRequiresReadableReadyMarker(t *testing.T) {
 		})
 	}
 }
+
+func TestFirstDirectVideoCreatesDownloadDirectory(t *testing.T) {
+	t.Parallel()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, "movie") }))
+	defer server.Close()
+	s := downloadService(t)
+	dest := filepath.Join(t.TempDir(), "Downloads", "Skiff")
+	if err := s.SetDefaultDirectory(t.Context(), dest); err != nil {
+		t.Fatal(err)
+	}
+	sel := application.VideoSelection{Title: "Clip", Format: application.VideoFormat{URL: server.URL + "/clip.mp4", Extension: "mp4"}}
+	if _, err := s.AddVideos(t.Context(), []application.VideoSelection{sel}, s.Snapshot().Directory, 0, application.NetworkSettings{}); err != nil {
+		t.Fatal(err)
+	}
+	row := awaitTask(t, s, s.Snapshot().Tasks[0].ID, func(r application.TaskDTO) bool { return r.Status == "complete" || r.Status == "error" })
+	b, err := os.ReadFile(filepath.Join(dest, "Clip.mp4"))
+	if err != nil || row.Status != "complete" || string(b) != "movie" {
+		t.Fatal(row, string(b), err)
+	}
+}

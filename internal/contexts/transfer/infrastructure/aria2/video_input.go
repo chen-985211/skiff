@@ -60,6 +60,9 @@ func (j *mediaJob) ensureVideoInput() (string, error) {
 	if err != nil || path != "" {
 		return path, err
 	}
+	if err := os.MkdirAll(j.spec.Directory, 0755); err != nil {
+		return "", err
+	}
 	cache := j.videoInputCache()
 	if err := os.MkdirAll(cache, 0700); err != nil {
 		return "", err
