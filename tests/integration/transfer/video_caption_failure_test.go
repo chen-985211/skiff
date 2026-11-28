@@ -192,12 +192,20 @@ func TestDirectSubtitleRemembersPlayerPageAfterRemovingOwner(t *testing.T) {
 	if _, err = s.AddVideos(t.Context(), []application.VideoSelection{sel}, s.Snapshot().Directory, 0, application.NetworkSettings{}); err != nil {
 		t.Fatal(err)
 	}
-	repo := persistence.Repository{Path: filepath.Join(state, "tasks.json")}
-	saved, err := repo.Load(t.Context())
-	if err != nil || len(saved.Tasks) != 2 {
+	// Quiesce both real downloads before simulating the saved failure. A late
+	// first-GET confirmation from the previous service also writes this queue.
+	for _, row := range s.Snapshot().Tasks {
+		awaitTask(t, s, row.ID, func(v application.TaskDTO) bool { return v.Status == "complete" })
+	}
+	if err := s.Execute(t.Context(), s.Snapshot().Tasks[0].ID, application.Remove); err != nil {
 		t.Fatal(err)
 	}
-	sub := saved.Tasks[1]
+	repo := persistence.Repository{Path: filepath.Join(state, "tasks.json")}
+	saved, err := repo.Load(t.Context())
+	if err != nil || len(saved.Tasks) != 1 {
+		t.Fatal(err)
+	}
+	sub := saved.Tasks[0]
 	sub.Status, sub.Failure = domain.Failed, domain.SourceChanged
 	saved.Tasks = []domain.Record{sub}
 	if err = repo.Save(t.Context(), saved); err != nil {
