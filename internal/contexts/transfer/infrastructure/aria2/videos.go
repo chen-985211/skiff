@@ -192,6 +192,12 @@ func ReadVideos(ctx context.Context, source string, network application.NetworkS
 				for _, f := range v.Formats {
 					if f.Plan != nil {
 						f.Plan.Seconds = v.Duration
+						f.Plan.SourcePage = source
+					}
+				}
+				for _, subtitle := range v.Subtitles {
+					if subtitle.Plan != nil {
+						subtitle.Plan.SourcePage = source
 					}
 				}
 				if len(v.Formats) > 0 && v.poster != "" {

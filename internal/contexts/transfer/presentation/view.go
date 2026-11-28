@@ -39,15 +39,30 @@ type Actions struct {
 	PickDirectory  func(string, func(string, error))
 	Reveal         func(string) error
 }
+type composeDraft struct {
+	attachments          attachmentDraft
+	bt                   torrentDraft
+	mirrorText           string
+	importedURL          string
+	taskNetwork          application.NetworkSettings
+	headerErr            error
+	optionTab            int
+	fields               []requestField
+	outputName           string
+	advanced, focusLinks bool
+	connectionLimit      string
+	lastDefault          string
+	URLs, Directory      string
+	FormError            error
+}
+
 type View struct {
-	attachments                                    attachmentDraft
+	composeDraft
+	savedDraft                                     *composeDraft
 	btNetwork                                      btNetworkPanel
 	btInfo                                         btInspector
-	bt                                             torrentDraft
-	mirrorText                                     string
-	importedURL                                    string
 	networkOpen                                    bool
-	networkDraft, taskNetwork                      application.NetworkSettings
+	networkDraft                                   application.NetworkSettings
 	networkErr                                     error
 	rateOpen                                       bool
 	rateID, rateText                               string
@@ -56,20 +71,13 @@ type View struct {
 	diskOpen                                       bool
 	cacheText, splitText, allocation               string
 	diskErr                                        error
-	headerErr                                      error
-	optionTab                                      int
-	fields                                         []requestField
-	outputName                                     string
 	ftpOpen                                        bool
 	ftpID, ftpUser, ftpPassword                    string
 	concurrencySave                                preferenceSave[int]
 	concurrencyText                                string
 	concurrencyEdited                              bool
-	advanced, focusLinks                           bool
-	connectionLimit                                string
 	themeSave                                      preferenceSave[application.ThemeMode]
 	flowSave                                       preferenceSave[bool]
-	lastDefault                                    string
 	batchNotice                                    messageError
 	settingsOpen                                   bool
 	light                                          windowLight
@@ -79,8 +87,7 @@ type View struct {
 	Ready, Busy, DialogOpen                        bool
 	RestartOpen                                    bool
 	RestartID                                      string
-	Filter, Query, URLs, Directory                 string
-	FormError                                      error
+	Filter, Query                                  string
 	EngineError                                    error
 	engineOffered, installingEngine                bool
 	taskErrors                                     map[string]error
@@ -113,6 +120,7 @@ func (v *View) FinishEngineStartup(api API, snapshot application.Snapshot, err e
 
 func (v *View) OpenNew() {
 	if v.Ready && !v.Busy && !v.DialogOpen && !v.RestartOpen && !v.networkOpen && !v.diskOpen && !v.rateOpen && !v.ftpOpen && !v.btNetwork.open && !v.btInfo.open {
+		v.restoreComposeDraft()
 		v.DialogOpen = true
 		v.focusLinks = v.bt.tab == 0 && !v.advanced
 		if v.URLs == "" && (v.Directory == "" || v.Directory == v.lastDefault) {
@@ -166,6 +174,9 @@ func (v *View) Render(c *ui.Context) {
 	// Keep the animation on the workspace, which is already on screen
 	// before the sheet is built and survives dismissal or a quick reopen.
 	reveal := stage.AnimateTo("compose", amount(v.DialogOpen), panelSpring)
+	if !v.DialogOpen && reveal == 0 {
+		v.restoreComposeDraft()
+	}
 	if v.DialogOpen || reveal > 0 {
 		anchor := composeButton.Bounds()
 		composeButton.Opacity(0)

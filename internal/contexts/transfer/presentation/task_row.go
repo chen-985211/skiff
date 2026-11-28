@@ -70,6 +70,8 @@ func (v *View) rowActions(c *ui.Context, t application.TaskDTO, displayStatus st
 			label, text, icon, cmd = tr(c, "task.pause"), tr(c, "common.pause"), "pause", application.Pause
 		case t.CanResume:
 			label, text, icon, cmd = tr(c, "task.resume"), tr(c, "common.resume"), "play", application.Resume
+		case t.VideoRecovery.Page != "":
+			label, text, icon = tr(c, "video.rediscover"), tr(c, "video.rediscover"), "retry"
 		case t.NeedsFTPLogin:
 			label, text, icon = tr(c, "ftp.signIn"), tr(c, "ftp.signIn"), "download"
 		case t.CanRetry:
@@ -79,12 +81,15 @@ func (v *View) rowActions(c *ui.Context, t application.TaskDTO, displayStatus st
 				label = text
 			}
 		}
-		if cmd == "" && !t.NeedsFTPLogin && v.detailID == t.ID {
+		if cmd == "" && !t.NeedsFTPLogin && t.VideoRecovery.Page == "" && v.detailID == t.ID {
 			state := statusText(c, displayStatus)
 			badge := ui.Box(c.Key("task-status")).Role(ui.RoleStatus).Label(state).Background(c.Theme().Surface.Alpha(.38))
 			cardPill(c, badge, stateSymbol(displayStatus), state, displayStatus, change)
 		} else if cardAction(c, icon, text, label, displayStatus, change) {
-			if t.NeedsFTPLogin {
+			if t.VideoRecovery.Page != "" {
+				v.reopenVideo(t)
+				c.Invalidate()
+			} else if t.NeedsFTPLogin {
 				v.ftpID = t.ID
 				v.ftpOpen = true
 				v.ftpUser = ""

@@ -58,7 +58,7 @@ func TestVideoManifestMergeRetry(t *testing.T) {
 				}
 				audio = audio || f.AudioOnly
 			}
-			if format.Plan == nil || !audio || gets.Load() != 0 {
+			if format.Plan == nil || format.Plan.SourcePage != server.URL+"/page" || !audio || gets.Load() != 0 {
 				t.Fatalf("unexpected formats or early media downloads: %+v, %d", items[0].Formats, gets.Load())
 			}
 			ff, err := exec.LookPath("ffmpeg")
@@ -152,7 +152,7 @@ func TestHLSSubtitlePlaylistFollowsVideoTime(t *testing.T) {
 	defer s.Close()
 	svc := downloadService(t)
 	vs, err := svc.FindVideos(t.Context(), s.URL+"/master.m3u8", application.NetworkSettings{})
-	if err != nil || len(vs) != 1 || len(vs[0].Subtitles) != 1 {
+	if err != nil || len(vs) != 1 || len(vs[0].Subtitles) != 1 || vs[0].Subtitles[0].Plan == nil || vs[0].Subtitles[0].Plan.SourcePage != s.URL+"/master.m3u8" {
 		t.Fatalf("missing English captions: %v %v", vs, err)
 	}
 	sel := application.VideoSelection{Title: "Lecture", Format: application.VideoFormat{URL: s.URL + "/chosen.mp4", Extension: "mp4"}, Subtitle: &vs[0].Subtitles[0]}

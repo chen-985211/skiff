@@ -3,6 +3,7 @@ package presentation
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -148,4 +149,37 @@ func (v *View) videoOptions(c *ui.Context, p palette, row *videoRow) {
 			}
 		}
 	}, icons["captions"]).Width(max(136, groupedDropdownWidth(c, off, true))).MinWidth(0)
+}
+
+func (v *View) reopenVideo(t application.TaskDTO) {
+	if v.DialogOpen || !v.Ready || v.Busy {
+		return
+	}
+	v.restoreComposeDraft()
+	previous := v.composeDraft
+	v.OpenNew()
+	if !v.DialogOpen {
+		return
+	}
+	v.savedDraft = &previous
+	v.composeDraft = composeDraft{
+		URLs: t.VideoRecovery.Page, Directory: t.Directory, taskNetwork: t.VideoRecovery.Network,
+		attachments: attachmentDraft{lookup: previous.attachments.lookup}, bt: torrentDraft{generation: previous.bt.generation},
+	}
+	if t.VideoRecovery.Connections > 0 {
+		v.connectionLimit = strconv.Itoa(t.VideoRecovery.Connections)
+	}
+	v.findPage(true)
+}
+
+func (v *View) restoreComposeDraft() {
+	if v.savedDraft == nil {
+		return
+	}
+	v.attachments.cancelLookup()
+	v.bt.stopLookup()
+	v.savedDraft.attachments.lookup = v.attachments.lookup
+	v.savedDraft.bt.generation = v.bt.generation
+	v.composeDraft = *v.savedDraft
+	v.savedDraft = nil
 }

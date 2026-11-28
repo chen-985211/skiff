@@ -140,3 +140,29 @@ func MediaExtension(address string) string {
 	}
 	return strings.ToLower(strings.TrimPrefix(path.Ext(u.Path), "."))
 }
+
+// VideoRecovery reopens discovery using the failed task's source and settings.
+type VideoRecovery struct {
+	Page        string
+	Network     NetworkSettings
+	Connections int
+}
+
+func videoRecovery(t domain.Task) VideoRecovery {
+	r := t.Record()
+	if r.Status != domain.Failed || r.Media == nil || !t.ResumeBlocked() {
+		return VideoRecovery{}
+	}
+	page := r.Media.SourcePage
+	if page == "" {
+		switch {
+		case r.Media.WebVTT && r.SubtitleFor != "":
+			page = r.SubtitleFor
+		case len(r.Media.Manifests) > 0 && r.Media.Manifests[0].Resource != "":
+			page = r.Media.Manifests[0].Resource
+		default:
+			page = r.URL
+		}
+	}
+	return VideoRecovery{Page: page, Network: r.Network, Connections: r.RequestedConnections}
+}

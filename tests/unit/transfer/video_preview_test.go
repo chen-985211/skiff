@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
 	"skiff/internal/contexts/transfer/application"
+	"skiff/internal/contexts/transfer/domain"
 	"skiff/internal/contexts/transfer/presentation"
 	"testing"
 	"time"
@@ -112,5 +113,60 @@ func TestRenderVideoOptionsReverseAndRespectReducedMotion(t *testing.T) {
 		if reduced && mid != y() || !reduced && mid >= y() {
 			t.Errorf("unexpected intermediate row position reduced=%v: %v %v %v", reduced, base, mid, y())
 		}
+	}
+}
+
+func TestChangedVideoReopensDiscoveryAndPreservesCheckpointAndDraft(t *testing.T) {
+	for _, reduced := range []bool{false, true} {
+		t.Run(fmt.Sprint("reduced-", reduced), func(t *testing.T) {
+			const page = "https://example.test/master.m3u8"
+			network := application.NetworkSettings{Mode: "direct"}
+			dir := t.TempDir()
+			old := domain.Record{ID: "old", Name: "Clip.mp4", URL: "https://example.test/old.m3u8", Directory: dir, Status: domain.Failed,
+				Failure: domain.SourceChanged, Completed: 2048, Network: network, PageMedia: true,
+				Media: &domain.MediaPlan{Manifests: []domain.MediaManifest{{SourceVersion: domain.SourceVersion{Resource: page}}}}}
+			e := &fakeEngine{}
+			repo := &fakeRepo{state: application.State{Tasks: []domain.Record{old}}}
+			s := application.New(e, repo, dir, func() string { return "new" }, application.WithVideoReader(func(_ context.Context, url string, n application.NetworkSettings) ([]application.PageVideo, error) {
+				if url != page || n != network {
+					t.Errorf("reopened %s with %+v", url, n)
+				}
+				return []application.PageVideo{{Title: "Clip", Formats: []application.VideoFormat{{URL: "https://example.test/new.m3u8", Extension: "mp4", Plan: &domain.MediaPlan{Tracks: [][]string{{"https://example.test/new.ts"}}}}}}}, nil
+			}))
+			if err := s.Open(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan func(), 1)
+			v := presentation.New(s, presentation.Actions{Dispatch: func(f func()) { done <- f }})
+			v.Snapshot = s.Snapshot()
+			v.URLs = "https://draft.test/my-download"
+			scene := ui.NewTesterWith(v.Render, 800, 560, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: reduced, ReduceTransparency: true}})
+			scene.Advance(time.Second)
+			if !scene.HasText("视频来源已变化。原下载已保留，可重新查找视频。") {
+				t.Fatal(scene.Texts())
+			}
+			chooseSource(t, scene, "重新查找视频")
+			scene.Advance(65 * time.Millisecond)
+			mid := sourceBounds(t, scene, ui.RoleDialog, "").W
+			attachmentCompletion(t, done)()
+			scene.Advance(time.Second)
+			width := sourceBounds(t, scene, ui.RoleDialog, "").W
+			if reduced && mid != width || !reduced && mid >= width {
+				t.Fatalf("unexpected recovery sheet widths: %.1f -> %.1f", mid, width)
+			}
+			if !scene.HasText("已选 1 / 1") || v.Directory != dir {
+				t.Fatalf("rediscovery did not return to selection: %v", scene.Texts())
+			}
+			chooseSource(t, scene, "开始下载")
+			attachmentCompletion(t, done)()
+			scene.Advance(time.Second)
+			if len(e.enqueued) != 1 || e.enqueued[0].ID != "new" || e.enqueued[0].Media.Tracks[0][0] != "https://example.test/new.ts" || len(repo.state.Tasks) != 2 || repo.state.Tasks[0].Completed != 2048 || repo.state.Tasks[0].Failure != domain.SourceChanged {
+				t.Fatalf("new selection changed old checkpoint: %+v", repo.state.Tasks)
+			}
+			v.OpenNew()
+			if v.URLs != "https://draft.test/my-download" {
+				t.Fatalf("lost previous draft: %s", v.URLs)
+			}
+		})
 	}
 }
