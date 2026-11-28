@@ -29,7 +29,6 @@ func savePieceVersion(name string, version domain.SourceVersion) error {
 		}
 		return nil
 	}
-	version.Resource = "" // Use the original URL from the saved plan when checking redirects.
 	b, err := json.Marshal(version)
 	if err != nil {
 		return err
@@ -102,13 +101,13 @@ func (p cachedPieceCheck) compareContents(ctx context.Context, client *http.Clie
 
 func (p cachedPieceCheck) verify(ctx context.Context, client *http.Client) error {
 	v := p.version
-	if !v.Verified() {
+	if !v.Verified() || v.Resource == "" {
 		return p.compareContents(ctx, client)
 	}
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	probeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	for _, method := range []string{http.MethodHead, http.MethodGet} {
-		req, err := http.NewRequestWithContext(ctx, method, p.address, nil)
+		req, err := http.NewRequestWithContext(probeCtx, method, p.address, nil)
 		if err != nil {
 			return application.ErrVideoSource
 		}
@@ -136,6 +135,11 @@ func (p cachedPieceCheck) verify(ctx context.Context, client *http.Client) error
 			return domain.ErrorCode(domain.SourceChanged)
 		case http.StatusOK, http.StatusPartialContent:
 			current := responseVersion(resp)
+			if current.Resource != v.Resource {
+				// Entity tags belong to a resource. Rotating CDN links can
+				// still be adopted when the actual bytes match our checkpoint.
+				return p.compareContents(ctx, client)
+			}
 			if v.Changed(current) {
 				return domain.ErrorCode(domain.SourceChanged)
 			}

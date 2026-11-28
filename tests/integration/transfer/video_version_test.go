@@ -17,7 +17,7 @@ import (
 )
 
 func TestSegmentedResumeRejectsChangedSource(t *testing.T) {
-	for _, mode := range []string{"manifest", "segment", "unversioned manifest", "offline manifest"} {
+	for _, mode := range []string{"manifest", "segment", "unversioned manifest", "offline manifest", "redirect"} {
 		t.Run(mode, func(t *testing.T) {
 			waiting := make(chan struct{})
 			var once sync.Once
@@ -37,7 +37,17 @@ func TestSegmentedResumeRejectsChangedSource(t *testing.T) {
 					}
 					fmt.Fprint(w, "#EXT-X-ENDLIST\n")
 				case "/one.ts":
+					if mode == "redirect" {
+						http.Redirect(w, r, fmt.Sprintf("/edition-%t.ts", modified), http.StatusFound)
+						return
+					}
 					fmt.Fprint(w, "cached edition")
+				case "/edition-false.ts":
+					w.Header().Set("ETag", `"1"`)
+					fmt.Fprint(w, "cached edition")
+				case "/edition-true.ts":
+					w.Header().Set("ETag", `"1"`)
+					fmt.Fprint(w, "new edition")
 				case "/two.ts":
 					once.Do(func() { close(waiting) })
 					if !modified {
