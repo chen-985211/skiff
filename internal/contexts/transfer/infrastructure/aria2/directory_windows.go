@@ -46,7 +46,7 @@ func renameNew(src, dst string) error {
 	if err != nil {
 		return err
 	}
-	return windows.MoveFile(from, to)
+	return windows.MoveFileEx(from, to, windows.MOVEFILE_WRITE_THROUGH)
 }
 
 func isVolumeFull(err error) bool {

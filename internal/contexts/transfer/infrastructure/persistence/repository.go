@@ -65,5 +65,8 @@ func WriteAtomic(path string, data []byte) error {
 	if err = f.Close(); err != nil {
 		return err
 	}
-	return os.Rename(temp, path)
+	if err := os.Rename(temp, path); err != nil {
+		return err
+	}
+	return SyncDirectory(filepath.Dir(path))
 }

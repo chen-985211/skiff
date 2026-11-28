@@ -3,6 +3,7 @@
 package transfer_test
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 
 	"skiff/internal/contexts/transfer/application"
@@ -140,5 +142,57 @@ func TestRetryRecognizesOutputPublishedBeforeReceipt(t *testing.T) {
 				t.Fatalf("retry published %s, files %v, failure %s", end.Path, matches, end.Failure)
 			}
 		})
+	}
+}
+
+func TestMediaPublicationWaitsForDestinationDirectorySync(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("requires ordinary POSIX directory permissions")
+	}
+	t.Parallel()
+	gate := make(chan struct{})
+	release := sync.OnceFunc(func() { close(gate) })
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, ".vtt") {
+			select {
+			case <-gate:
+			case <-r.Context().Done():
+				return
+			}
+			fmt.Fprint(w, "WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nhello\n")
+			return
+		}
+		fmt.Fprint(w, "movie")
+	}))
+	defer srv.Close()
+	defer release()
+	s, _, state := downloadServiceWithClient(t)
+	dest := s.Snapshot().Directory
+	selection := application.VideoSelection{Title: "Clip", Format: application.VideoFormat{URL: srv.URL + "/file.mp4", Extension: "mp4"}, Subtitle: &application.VideoSubtitle{URL: srv.URL + "/sub.m3u8", Language: "en", Extension: "vtt", Plan: &application.MediaPlan{WebVTT: true, Tracks: [][]string{{srv.URL + "/seg.vtt"}}}}}
+	if _, err := s.AddVideos(t.Context(), []application.VideoSelection{selection}, dest, 0, application.NetworkSettings{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dest, 0300); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(dest, 0700)
+	release()
+	id := s.Snapshot().Tasks[1].ID
+	terminal := func(o application.TaskDTO) bool { return o.Status == "error" || o.Status == "complete" }
+	row := awaitTask(t, s, id, terminal)
+	if row.Failure != string(application.ErrDirectoryUnavailable) {
+		t.Fatalf("published without directory sync: %+v", row)
+	}
+	if _, err := os.Stat(filepath.Join(state, "media", id, "output")); !os.IsNotExist(err) {
+		t.Fatal("success receipt before destination sync", err)
+	}
+	if err := os.Chmod(dest, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Execute(t.Context(), id, application.Retry); err != nil {
+		t.Fatal(err)
+	}
+	if row = awaitTask(t, s, id, terminal); row.Status != "complete" || filepath.Base(row.Path) != "Clip.en.vtt" {
+		t.Fatal(row)
 	}
 }

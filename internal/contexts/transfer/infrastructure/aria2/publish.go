@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"skiff/internal/contexts/transfer/application"
@@ -67,11 +68,27 @@ func (intent publicationIntent) save(dir, receipt string) error {
 }
 
 func (intent publicationIntent) confirm(j *mediaJob) (string, error) {
+	path := filepath.Join(j.spec.Directory, intent.Name)
+	flags := os.O_RDONLY
+	if runtime.GOOS == "windows" {
+		flags = os.O_RDWR
+	}
+	published, err := os.OpenFile(path, flags, 0)
+	if err != nil {
+		return "", downloadDirectoryError(err)
+	}
+	if err := errors.Join(published.Sync(), published.Close()); err != nil {
+		return "", downloadDirectoryError(err)
+	}
+	if err := persistence.SyncDirectory(j.spec.Directory); err != nil {
+		return "", downloadDirectoryError(err)
+	}
+
 	if err := intent.save(j.dir, "output"); err != nil {
 		return "", err
 	}
 	_ = os.Remove(filepath.Join(j.dir, "publishing.json"))
-	return filepath.Join(j.spec.Directory, intent.Name), nil
+	return path, nil
 }
 
 func receiptName(name string) bool {
