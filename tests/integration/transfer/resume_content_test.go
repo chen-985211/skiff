@@ -70,6 +70,88 @@ func TestContinueRequestsOnlyMissingData(t *testing.T) {
 	}
 }
 
+func TestManualResumeUsesFirstDataValidator(t *testing.T) {
+	for _, kind := range []string{"file", "direct video"} {
+		for _, changed := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/changed=%t", kind, changed), func(t *testing.T) {
+				t.Parallel()
+				first := bytes.Repeat([]byte{'a'}, 4<<20)
+				second := bytes.Repeat([]byte{'b'}, len(first))
+				const tag = `"first-get"`
+				var resumed, conditional atomic.Bool
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					body := first
+					if r.Method == http.MethodGet {
+						if !resumed.Load() {
+							w.Header().Set("ETag", tag)
+						} else {
+							if r.Header.Get("If-Match") == tag && r.Header.Get("Range") != "" {
+								conditional.Store(true)
+								if changed {
+									w.WriteHeader(http.StatusPreconditionFailed)
+									return
+								}
+							}
+							if changed {
+								body = second
+							}
+							// The server honors the precondition without echoing its ETag.
+							r.Header.Del("If-Match")
+						}
+					}
+					http.ServeContent(slowWriter{w, r.Context()}, r, "clip.mp4", time.Time{}, bytes.NewReader(body))
+				}))
+				defer server.Close()
+				s, _, state := downloadServiceWithClient(t)
+				url, dir := server.URL+"/clip.mp4", s.Snapshot().Directory
+				var err error
+				if kind == "file" {
+					_, err = s.Add(t.Context(), url, dir)
+				} else {
+					sel := application.VideoSelection{Title: "Clip", Format: application.VideoFormat{URL: url, Extension: "mp4"}}
+					_, err = s.AddVideos(t.Context(), []application.VideoSelection{sel}, dir, 0, application.NetworkSettings{})
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				id := s.Snapshot().Tasks[0].ID
+				awaitTask(t, s, id, func(v application.TaskDTO) bool { return v.Completed >= 512<<10 })
+				if err := s.Execute(t.Context(), id, application.Pause); err != nil {
+					t.Fatal(err)
+				}
+				awaitTask(t, s, id, func(v application.TaskDTO) bool { return v.Status == "paused" })
+				var files []struct{ Path string }
+				testAria2RPC(t, state)("getFiles", &files, id)
+				if len(files) != 1 {
+					t.Fatal("missing paused payload", files)
+				}
+				partial, err := os.ReadFile(files[0].Path)
+				if err != nil || len(partial) == 0 {
+					t.Fatal("missing checkpoint bytes", err)
+				}
+				resumed.Store(true)
+				if err := s.Execute(t.Context(), id, application.Resume); err != nil {
+					t.Fatal(err)
+				}
+				end := awaitTask(t, s, id, func(v application.TaskDTO) bool { return v.Status == "error" || v.Status == "complete" })
+				if !conditional.Load() {
+					t.Error("resumed range did not carry the first GET's ETag")
+				}
+				if changed {
+					if end.Failure != application.FailureSourceChanged || !end.CanRestart {
+						t.Fatalf("replacement not stopped: %+v", end)
+					}
+					if current, err := os.ReadFile(files[0].Path); err != nil || !bytes.Equal(partial, current) {
+						t.Fatal("replacement modified the checkpoint", err)
+					}
+				} else if b, err := os.ReadFile(end.Path); end.Status != "complete" || err != nil || !bytes.Equal(b, first) {
+					t.Fatal("original representation did not resume intact", end, err)
+				}
+			})
+		}
+	}
+}
+
 func TestReopenLegacyRefusalUsesOriginalCheckpoint(t *testing.T) {
 	data := bytes.Repeat([]byte("abc"), 1<<20)
 	var recovering, resumed atomic.Bool

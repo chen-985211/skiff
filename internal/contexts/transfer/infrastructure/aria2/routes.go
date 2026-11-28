@@ -84,6 +84,18 @@ func (g *downloadRoutes) recordFailure(id, token string, failure error) {
 	}
 }
 
+// An unpaused aria2 task reuses this route and its original queue options.
+// Pin the first accepted data response before releasing its bytes to the engine.
+func (g *downloadRoutes) pinVersion(token string, version domain.SourceVersion) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if route, ok := g.byToken[token]; ok && route.spec.CheckpointResource == "" {
+		route.spec.CheckpointResource = version.Resource
+		route.spec.Version = version
+		g.byToken[token] = route
+	}
+}
+
 func (g *downloadRoutes) stoppedFailure(id string) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -159,13 +171,16 @@ func (g *downloadRoutes) serve(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid source", 400)
 		return
 	}
-	for _, k := range []string{"Range", "If-Range", "If-Match", "If-Unmodified-Since"} {
+	for _, k := range []string{"Range", "If-Range"} {
 		if v := r.Header.Get(k); v != "" {
 			upstream.Header.Set(k, v)
 		}
 	}
 	upstream.Header.Set("Accept-Encoding", "identity")
 	applyHeaders(upstream, s.Headers)
+	if key, value, ok := strings.Cut(conditionalHeader(s.Version), ": "); ok {
+		upstream.Header.Set(key, value)
+	}
 	resp, err := sourceClient(s).Do(upstream)
 	if err != nil {
 		if r.Context().Err() == nil {
@@ -184,6 +199,9 @@ func (g *downloadRoutes) serve(w http.ResponseWriter, r *http.Request) {
 	if wait := sourceBackoff(resp); wait != nil {
 		g.recordFailure(s.ID, token, wait)
 	}
+	if resp.StatusCode == http.StatusPreconditionFailed && s.Version.Verified() {
+		g.recordFailure(s.ID, token, domain.ErrorCode(domain.SourceChanged))
+	}
 	// A redirect may change between the recovery probe and aria2's actual range request.
 	if r.Method == http.MethodGet && (resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusPartialContent) {
 		current := responseVersion(resp)
@@ -192,7 +210,7 @@ func (g *downloadRoutes) serve(w http.ResponseWriter, r *http.Request) {
 		if current.Resource == s.Version.Resource {
 			if current.ETag == "" && s.Version.ETag != "" && resp.Request.Header.Get("If-Match") == s.Version.ETag {
 				current.ETag = s.Version.ETag
-			} else if !current.Verified() && resp.Request.Header.Get("If-Unmodified-Since") == s.Version.LastModified {
+			} else if current.LastModified == "" && resp.Request.Header.Get("If-Unmodified-Since") == s.Version.LastModified {
 				current.LastModified = s.Version.LastModified
 			}
 		}
@@ -206,6 +224,9 @@ func (g *downloadRoutes) serve(w http.ResponseWriter, r *http.Request) {
 			g.recordFailure(s.ID, token, application.CodeOf(confirmErr))
 			w.WriteHeader(http.StatusPreconditionFailed)
 			return
+		}
+		if s.ConfirmSource != nil && s.CheckpointResource == "" {
+			g.pinVersion(token, current)
 		}
 	}
 	for _, k := range []string{"Content-Disposition", "Content-Length", "Content-Range", "Content-Type", "Accept-Ranges", "Etag", "Last-Modified", "Content-Encoding", "Retry-After"} {

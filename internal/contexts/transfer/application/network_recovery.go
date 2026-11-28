@@ -169,6 +169,11 @@ func (s *Service) confirmSource(ctx context.Context, id string, actual domain.So
 		if expected.Resource != actual.Resource || expected.Changed(actual) {
 			return domain.ErrorCode(domain.SourceChanged)
 		}
+		// A parallel request may already have been in flight when the first
+		// response established its validator. Check it before accepting bytes.
+		if expected.ETag != "" && actual.ETag == "" || expected.ETag == "" && expected.LastModified != "" && actual.LastModified == "" {
+			return domain.ErrorCode(domain.CheckpointUnverified)
+		}
 		if r.SourceConfirmed {
 			return nil
 		}
