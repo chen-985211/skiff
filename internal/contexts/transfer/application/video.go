@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -99,6 +100,24 @@ func (in downloadInput) duplicate(queued []domain.Record, ownerAlreadyQueued boo
 	return false
 }
 
+// Older queues identified DASH renditions by their position in the manifest.
+func (s *Service) queuedRenditionURL(f VideoFormat, directory string) string {
+	manifest, _, dash := strings.Cut(f.URL, "#skiff-dash-")
+	if !dash || f.Plan == nil {
+		return f.URL
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, task := range s.tasks {
+		r := task.Record()
+		if r.Media != nil && r.SubtitleFor == "" && queuedInDirectory(r.Status, r.Directory, directory) &&
+			strings.HasPrefix(r.URL, manifest+"#skiff-rendition-") && slices.EqualFunc(r.Media.Tracks, f.Plan.Tracks, slices.Equal[[]string]) {
+			return r.URL
+		}
+	}
+	return f.URL
+}
+
 func (s *Service) AddVideos(ctx context.Context, selected []VideoSelection, directory string, limit int, network NetworkSettings) (BatchResult, error) {
 	if len(selected) == 0 {
 		return BatchResult{}, ErrLinksRequired
@@ -119,6 +138,7 @@ func (s *Service) AddVideos(ctx context.Context, selected []VideoSelection, dire
 			deferred = append(deferred, f.URL)
 			continue
 		}
+		f.URL = s.queuedRenditionURL(f, directory)
 		base := videoStem(video.Title)
 		inputs = append(inputs, downloadInput{url: f.URL, name: base + "." + f.Extension, stem: base, group: f.URL, plan: f.Plan})
 		if t := video.Subtitle; t != nil {

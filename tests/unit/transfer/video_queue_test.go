@@ -39,3 +39,23 @@ func TestSharedSubtitleBatchDefersWholeVideo(t *testing.T) {
 		t.Fatalf("video batch: %+v, %v", result, err)
 	}
 }
+
+func TestRediscoveredDASHMatchesLegacyQueuedTracks(t *testing.T) {
+	dir := t.TempDir()
+	const mpd = "https://example.test/movie.mpd"
+	old := mpd + "#skiff-rendition-0-0"
+	track := func(u string) *application.MediaPlan {
+		return &application.MediaPlan{Tracks: [][]string{{mpd + "/init", mpd + u}}}
+	}
+	state := &fakeRepo{state: application.State{Tasks: []domain.Record{
+		{ID: "queued", URL: old, Name: "Film.mp4", OutputName: "Film.mp4", Media: track("/720"), PageMedia: true, Directory: dir, Status: domain.Paused},
+	}}}
+	svc := service(t, &fakeEngine{}, state)
+	result, err := svc.AddVideos(t.Context(), []application.VideoSelection{
+		{Title: "Film", Format: application.VideoFormat{URL: mpd + "#skiff-dash-low", Extension: "mp4", Plan: track("/720")}, Subtitle: &application.VideoSubtitle{URL: "https://example.test/en.vtt", Language: "en", Extension: "vtt"}},
+		{Title: "Film", Format: application.VideoFormat{URL: mpd + "#skiff-dash-high", Extension: "mp4", Plan: track("/1080")}},
+	}, dir, 0, application.NetworkSettings{})
+	if err != nil || result.Duplicates != 1 || result.Added != 2 || state.state.Tasks[1].SubtitleFor != old {
+		t.Fatalf("legacy rendition and companion: %+v, %v", result, err)
+	}
+}

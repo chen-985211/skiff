@@ -2,6 +2,7 @@ package aria2
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/xml"
 	"fmt"
 	"math"
@@ -55,6 +56,7 @@ type dashRep struct {
 }
 type dashSet struct {
 	dashNode
+	ID       string    `xml:"id,attr"`
 	Reps     []dashRep `xml:"Representation"`
 	Language string    `xml:"lang,attr"`
 }
@@ -240,6 +242,21 @@ func dashParts(base *url.URL, set dashSet, rep dashRep, duration time.Duration) 
 	}
 	return parts
 }
+
+// Only manifests without representation IDs need the actual segment layout for identity.
+func dashRenditionURL(address, kind string, set dashSet, rep dashRep, parts []string) string {
+	manifest, _, _ := strings.Cut(address, "#")
+	h := sha256.New()
+	fmt.Fprintf(h, "%s\x00%s\x00%s\x00%s", kind, set.ID, set.Language, rep.ID)
+	if rep.ID == "" {
+		fmt.Fprintf(h, "\x00%d\x00%d", rep.Rate, max(rep.Height, set.Height))
+		for _, part := range parts {
+			fmt.Fprintf(h, "\x00%s", part)
+		}
+	}
+	return fmt.Sprintf("%s#skiff-dash-%x", manifest, h.Sum(nil))
+}
+
 func (m mediaPage) dash(ctx context.Context, address string) ([]application.VideoFormat, int, []application.VideoSubtitle, error) {
 	b, base, manifest, err := m.manifest(ctx, address)
 	if err != nil {
@@ -284,7 +301,7 @@ func (m mediaPage) dash(ctx context.Context, address string) ([]application.Vide
 			if len(parts) == 0 {
 				continue
 			}
-			f := application.VideoFormat{URL: fmt.Sprintf("%s#skiff-rendition-%d-%d", address, len(video), len(audio)), Plan: &application.MediaPlan{Tracks: [][]string{parts}, Manifests: []domain.MediaManifest{manifest}}, Extension: "mp4", Height: max(r.Height, set.Height)}
+			f := application.VideoFormat{URL: dashRenditionURL(address, kind, set, r, parts), Plan: &application.MediaPlan{Tracks: [][]string{parts}, Manifests: []domain.MediaManifest{manifest}}, Extension: "mp4", Height: max(r.Height, set.Height)}
 			switch kind {
 			case "video":
 				video = append(video, f)
@@ -307,6 +324,8 @@ func (m mediaPage) dash(ctx context.Context, address string) ([]application.Vide
 	if len(audio) > 0 {
 		for i := range video {
 			video[i].Plan.Tracks = append(video[i].Plan.Tracks, audio[0].Plan.Tracks[0])
+			_, audioID, _ := strings.Cut(audio[0].URL, "#skiff-dash-")
+			video[i].URL += "." + audioID
 		}
 	}
 	if len(audio)+len(video) == 0 {
