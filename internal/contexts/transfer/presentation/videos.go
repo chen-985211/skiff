@@ -18,7 +18,8 @@ type videoRow struct {
 }
 
 func (a *attachmentDraft) setVideos(items []application.PageVideo) {
-	if a.recovery.SubtitleTaskID != "" {
+	autoSelect := a.recovery.SubtitleTaskID == ""
+	if !autoSelect {
 		var available, matches []application.PageVideo
 		foundOwner := false
 		for _, item := range items {
@@ -34,6 +35,7 @@ func (a *attachmentDraft) setVideos(items []application.PageVideo) {
 		}
 		items = available
 		if foundOwner {
+			autoSelect = true
 			items = matches
 		}
 	}
@@ -41,7 +43,7 @@ func (a *attachmentDraft) setVideos(items []application.PageVideo) {
 	a.selected = make([]bool, len(items))
 	for i, item := range items {
 		a.videos[i] = videoRow{item: item, subtitle: -1}
-		a.selected[i] = item.Target || len(items) == 1
+		a.selected[i] = autoSelect && (item.Target || len(items) == 1)
 		if a.recovery.SubtitleTaskID != "" {
 			sub := slices.IndexFunc(item.Subtitles, func(s application.VideoSubtitle) bool { return s.URL == a.recovery.SubtitleURL })
 			if sub < 0 {

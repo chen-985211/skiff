@@ -176,7 +176,7 @@ func TestRediscoverFailedSubtitleKeepsCompletedVideo(t *testing.T) {
 	const master = "https://example.test/master.m3u8"
 	const variant = "https://example.test/720.m3u8"
 	const subURL = "https://example.test/new-en.m3u8"
-	for _, mode := range []string{"legacy", "current", "no tracks on owner"} {
+	for _, mode := range []string{"legacy", "current", "no tracks on owner", "owner removed"} {
 		legacy := mode == "legacy"
 		t.Run(mode, func(t *testing.T) {
 			dir := t.TempDir()
@@ -202,6 +202,10 @@ func TestRediscoverFailedSubtitleKeepsCompletedVideo(t *testing.T) {
 				if mode == "no tracks on owner" {
 					items[1].Subtitles = nil
 				}
+				if mode == "owner removed" {
+					items = items[:1]
+					items[0].Target = true
+				}
 				return items, nil
 			}))
 			if err := svc.Open(t.Context()); err != nil {
@@ -220,6 +224,17 @@ func TestRediscoverFailedSubtitleKeepsCompletedVideo(t *testing.T) {
 			if mode == "no tracks on owner" {
 				if !scene.HasText("此页面没有可下载的字幕。") {
 					t.Fatalf("offered unrelated tracks: %v", scene.Texts())
+				}
+				return
+			}
+			if mode == "owner removed" {
+				if !scene.HasText("已选 0 / 1") {
+					t.Fatalf("unrelated remaining video preselected: %v", scene.Texts())
+				}
+				chooseSource(t, scene, "Other")
+				scene.Advance(time.Second)
+				if !scene.HasText("已选 1 / 1") {
+					t.Fatal("could not explicitly select replacement")
 				}
 				return
 			}
