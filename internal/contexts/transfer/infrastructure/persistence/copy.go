@@ -12,13 +12,15 @@ func CopyNewFile(dest string, source io.Reader) error {
 	if err != nil {
 		return err
 	}
-	created, err := out.Stat()
-	if err != nil {
-		out.Close()
+	_, err = io.Copy(out, source)
+	err = errors.Join(err, out.Sync())
+	// Some filesystems (including exFAT) assign the stable file identity
+	// only after allocating the first cluster. Inspect the written handle.
+	created, identityErr := out.Stat()
+	err = errors.Join(err, identityErr, out.Close())
+	if identityErr != nil {
 		return err
 	}
-	_, err = io.Copy(out, source)
-	err = errors.Join(err, out.Sync(), out.Close())
 	current, statErr := os.Lstat(dest)
 	if statErr == nil && os.SameFile(created, current) {
 		if err != nil {

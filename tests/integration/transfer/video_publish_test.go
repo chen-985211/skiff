@@ -62,6 +62,9 @@ func TestMergedVideoPublishesWithoutOverwriting(t *testing.T) {
 			if row.Status != "complete" || filepath.Base(row.Path) != "Clip.1.mp4" {
 				t.Fatalf("publishing alongside an existing file: %+v", row)
 			}
+			if names, err := filepath.Glob(filepath.Join(dest, "Clip*.mp4")); err != nil || len(names) != 2 {
+				t.Fatalf("unexpected number of published files: %d, %v", len(names), err)
+			}
 			if got, err := os.ReadFile(original); err != nil || string(got) != "keep this file" {
 				t.Fatalf("original contents %q, %v", got, err)
 			}
