@@ -143,6 +143,7 @@ func ReadVideos(ctx context.Context, source string, network application.NetworkS
 		return nil, application.ErrAttachmentPageURL
 	}
 	var entries []videoEntry
+	var fallback videoEntry
 	if ext := application.MediaExtension(source); ext == "mpd" || ext == "m3u8" {
 		entries = []videoEntry{{PageVideo: application.PageVideo{Title: path.Base(page.Path)}, sources: []videoSource{{address: source}}}}
 	} else {
@@ -150,7 +151,7 @@ func ReadVideos(ctx context.Context, source string, network application.NetworkS
 		if err != nil {
 			return nil, err
 		}
-		entries = htmlVideos(doc, pageBase(doc, final), page)
+		entries, fallback = htmlVideos(doc, pageBase(doc, final), page)
 	}
 	var wg sync.WaitGroup
 	jobs := make(chan int, len(entries))
@@ -210,11 +211,31 @@ func ReadVideos(ctx context.Context, source string, network application.NetworkS
 	if ctx.Err() != nil {
 		return nil, application.Wrap(application.ErrAttachmentPageRead, ctx.Err())
 	}
-	var videos []application.PageVideo
-	for _, v := range entries {
-		if len(v.Formats) > 0 {
-			videos = append(videos, v.PageVideo)
+	entries = slices.DeleteFunc(entries, func(v videoEntry) bool { return len(v.Formats) == 0 })
+	if len(entries) == 1 {
+		v := &entries[0]
+		if v.poster == "" && fallback.poster != "" {
+			v.Poster = m.thumbnail(ctx, fallback.poster)
 		}
+		v.fillMetadata(fallback)
+		v.Target = v.Target || fallback.Target
+		v.Subtitles = append(v.Subtitles, fallback.Subtitles...)
+	}
+	pos := 0
+	if strings.HasSuffix(path.Dir(page.Path), "/video") {
+		pos, _ = strconv.Atoi(path.Base(page.Path))
+	}
+	var videos []application.PageVideo
+	for i, v := range entries {
+		if v.Title == "" {
+			if u, e := url.Parse(v.Formats[0].URL); e == nil && u.Path != "" {
+				v.Title = path.Base(u.Path)
+			} else {
+				v.Title = fmt.Sprint(i + 1)
+			}
+		}
+		v.Target = v.Target || i+1 == pos
+		videos = append(videos, v.PageVideo)
 	}
 	if len(videos) == 0 {
 		for _, e := range errs {
@@ -226,7 +247,7 @@ func ReadVideos(ctx context.Context, source string, network application.NetworkS
 	return videos, nil
 }
 
-func htmlVideos(doc *html.Node, base, source *url.URL) []videoEntry {
+func htmlVideos(doc *html.Node, base, source *url.URL) ([]videoEntry, videoEntry) {
 	var out []videoEntry
 	var ogTitle, ogPoster string
 	var ogURLs []string
@@ -322,39 +343,12 @@ func htmlVideos(doc *html.Node, base, source *url.URL) []videoEntry {
 			out = append(out, d)
 		}
 	}
-	if placeholders == 1 && !hasPlayerSource && len(out) == 1 {
-		out[0].fillMetadata(placeholder)
-		out[0].Target = out[0].Target || placeholder.Target
-		out[0].Subtitles = append(out[0].Subtitles, placeholder.Subtitles...)
+	var fallback videoEntry
+	if placeholders == 1 && !hasPlayerSource {
+		fallback = placeholder
 	}
-	pos := 0
-	if strings.HasSuffix(path.Dir(source.Path), "/video") {
-		pos, _ = strconv.Atoi(path.Base(source.Path))
-	}
-	for i := range out {
-		v := &out[i]
-		if len(out) == 1 {
-			if v.Title == "" {
-				v.Title = ogTitle
-			}
-			if v.poster == "" {
-				v.poster = ogPoster
-			}
-		}
-		if v.Title == "" {
-			for _, s := range v.sources {
-				if u, e := url.Parse(s.address); e == nil && u.Path != "" {
-					v.Title = path.Base(u.Path)
-					break
-				}
-			}
-		}
-		if v.Title == "" {
-			v.Title = fmt.Sprint(i + 1)
-		}
-		v.Target = v.Target || pos == i+1
-	}
-	return out
+	fallback.fillMetadata(videoEntry{PageVideo: application.PageVideo{Title: ogTitle}, poster: ogPoster})
+	return out, fallback
 }
 func (v *videoEntry) fillMetadata(d videoEntry) {
 	if v.Title == "" {

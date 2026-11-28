@@ -5,10 +5,13 @@ package transfer_test
 import (
 	"errors"
 	"fmt"
+	"image"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
 	"skiff/internal/contexts/transfer/application"
 	"skiff/internal/contexts/transfer/infrastructure/aria2"
+	"strings"
 	"testing"
 )
 
@@ -87,5 +90,24 @@ func TestVideoMetadataSurvivesPlayerPlaceholders(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestOnlyPlayableVideoKeepsPageMetadataAndPlaceholder(t *testing.T) {
+	for _, player := range []string{`<video src="lecture.mp4"></video>`, `<video id="selected"><track kind="captions" src="lecture.vtt"></video><meta property="og:video" content="lecture.mp4">`} {
+		mux := http.NewServeMux()
+		mux.HandleFunc("/page", func(w http.ResponseWriter, _ *http.Request) {
+			fmt.Fprint(w, `<html><meta property="og:title" content="Lecture"><meta property="og:image" content="/poster.png">`+player+`<meta property="og:video" content="/embed/lecture"></html>`)
+		})
+		mux.HandleFunc("/poster.png", func(w http.ResponseWriter, _ *http.Request) { _ = png.Encode(w, image.NewRGBA(image.Rect(0, 0, 2, 2))) })
+		srv := httptest.NewServer(mux)
+		items, err := aria2.ReadVideos(t.Context(), srv.URL+"/page#selected", application.NetworkSettings{})
+		srv.Close()
+		if err != nil || len(items) != 1 || items[0].Title != "Lecture" || items[0].Poster == nil {
+			t.Fatalf("playable result metadata: %+v %v", items, err)
+		}
+		if strings.Contains(player, "track") && (!items[0].Target || len(items[0].Subtitles) != 1) {
+			t.Fatal("lost placeholder association", items)
+		}
 	}
 }
