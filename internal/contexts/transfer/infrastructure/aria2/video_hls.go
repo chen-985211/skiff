@@ -107,7 +107,7 @@ func (m mediaPage) hls(ctx context.Context, address string, height int) ([]appli
 		}
 	}
 	if len(variants) == 0 {
-		pieces, dur, ok := hlsPieces(lines, base)
+		pieces, _, dur, ok := hlsPieces(lines, base)
 		if !ok {
 			return nil, 0, nil, application.ErrVideoSource
 		}
@@ -126,7 +126,7 @@ func (m mediaPage) hls(ctx context.Context, address string, height int) ([]appli
 		if e != nil {
 			return track{}
 		}
-		parts, d, ok := hlsPieces(strings.Split(string(b), "\n"), url)
+		parts, _, d, ok := hlsPieces(strings.Split(string(b), "\n"), url)
 		if !ok {
 			return track{}
 		}
@@ -174,8 +174,9 @@ func (m mediaPage) hls(ctx context.Context, address string, height int) ([]appli
 	}
 	return result, duration, subs, nil
 }
-func hlsPieces(lines []string, base *url.URL) ([]string, int, bool) {
+func hlsPieces(lines []string, base *url.URL) ([]string, []int, int, bool) {
 	var parts []string
+	var headers []int
 	var seconds float64
 	ended := false
 	for _, line := range lines {
@@ -186,16 +187,17 @@ func hlsPieces(lines []string, base *url.URL) ([]string, int, bool) {
 			ended = true
 		case strings.HasPrefix(line, "#EXT-X-KEY:"):
 			if hlsAttrs(line)["METHOD"] != "NONE" {
-				return nil, 0, false
+				return nil, nil, 0, false
 			}
 		case strings.HasPrefix(line, "#EXT-X-BYTERANGE"), strings.HasPrefix(line, "#EXT-X-STREAM-INF"):
-			return nil, 0, false
+			return nil, nil, 0, false
 		case strings.HasPrefix(line, "#EXT-X-MAP:"):
 			a := hlsAttrs(line)
 			u := mediaURL(base, a["URI"])
 			if u == "" || a["BYTERANGE"] != "" {
-				return nil, 0, false
+				return nil, nil, 0, false
 			}
+			headers = append(headers, len(parts))
 			parts = append(parts, u)
 		case strings.HasPrefix(line, "#EXTINF:"):
 			v, _, _ := strings.Cut(strings.TrimPrefix(line, "#EXTINF:"), ",")
@@ -204,13 +206,13 @@ func hlsPieces(lines []string, base *url.URL) ([]string, int, bool) {
 		case !strings.HasPrefix(line, "#"):
 			u := mediaURL(base, line)
 			if u == "" {
-				return nil, 0, false
+				return nil, nil, 0, false
 			}
 			parts = append(parts, u)
 		}
 		if len(parts) > maxMediaPieces {
-			return nil, 0, false
+			return nil, nil, 0, false
 		}
 	}
-	return parts, int(math.Round(seconds)), ended && len(parts) > 0
+	return parts, headers, int(math.Round(seconds)), ended && len(parts) > 0
 }

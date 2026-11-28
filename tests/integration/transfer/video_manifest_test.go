@@ -135,39 +135,55 @@ func TestVideoMissingSegmentShowsFileError(t *testing.T) {
 }
 
 func TestHLSSubtitlePlaylistFollowsVideoTime(t *testing.T) {
-	files := map[string]string{
-		"/master.m3u8": "#EXTM3U\n#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"s\",LANGUAGE=\"en\",NAME=\"English\",URI=\"subs.m3u8\"\n#EXT-X-STREAM-INF:BANDWIDTH=100,SUBTITLES=\"s\"\nvideo.m3u8\n",
-		"/video.m3u8":  "#EXTM3U\n#EXTINF:5,\nvideo.ts\n#EXT-X-ENDLIST\n",
-		"/subs.m3u8":   "#EXTM3U\n#EXTINF:5,\nfirst.vtt\n#EXTINF:5,\nlast.vtt\n#EXT-X-ENDLIST\n",
-		"/first.vtt":   "WEBVTT\nX-TIMESTAMP-MAP=LOCAL:00:00:01.000,MPEGTS:990000\n\n00:00:01.000 --> 00:00:02.000\nFirst\n",
-		"/last.vtt":    "WEBVTT\nX-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:1350000\n\n00:00:01.000 --> 00:00:02.000\nSecond\n",
-		"/chosen.mp4":  "direct file",
-	}
-	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		b, ok := files[r.URL.Path]
-		if !ok {
-			http.NotFound(w, r)
-			return
-		}
-		fmt.Fprint(w, b)
-	}))
-	defer s.Close()
-	svc := downloadService(t)
-	vs, err := svc.FindVideos(t.Context(), s.URL+"/master.m3u8", application.NetworkSettings{})
-	if err != nil || len(vs) != 1 || len(vs[0].Subtitles) != 1 || vs[0].Subtitles[0].Plan == nil || vs[0].Subtitles[0].Plan.SourcePage != s.URL+"/master.m3u8" {
-		t.Fatalf("missing English captions: %v %v", vs, err)
-	}
-	sel := application.VideoSelection{Title: "Lecture", Format: application.VideoFormat{URL: s.URL + "/chosen.mp4", Extension: "mp4"}, Subtitle: &vs[0].Subtitles[0]}
-	_, err = svc.AddVideos(t.Context(), []application.VideoSelection{sel}, svc.Snapshot().Directory, 0, application.NetworkSettings{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, r := range svc.Snapshot().Tasks {
-		awaitTask(t, svc, r.ID, func(v application.TaskDTO) bool { return v.Status == "complete" })
-	}
-	b, err := os.ReadFile(filepath.Join(svc.Snapshot().Directory, "Lecture.en.vtt"))
-	if err != nil || strings.Count(string(b), "WEBVTT") != 1 || !strings.Contains(string(b), "00:00:01.000 --> 00:00:02.000\nFirst") || !strings.Contains(string(b), "00:00:06.000 --> 00:00:07.000\nSecond") {
-		t.Fatalf("invalid sidecar %q, %v", b, err)
+	for _, sharedHeader := range []bool{false, true} {
+		t.Run(fmt.Sprintf("sharedHeader=%v", sharedHeader), func(t *testing.T) {
+			t.Parallel()
+			files := map[string]string{
+				"/master.m3u8": "#EXTM3U\n#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"s\",LANGUAGE=\"en\",NAME=\"English\",URI=\"subs.m3u8\"\n#EXT-X-STREAM-INF:BANDWIDTH=100,SUBTITLES=\"s\"\nvideo.m3u8\n",
+				"/video.m3u8":  "#EXTM3U\n#EXTINF:5,\nvideo.ts\n#EXT-X-ENDLIST\n",
+				"/subs.m3u8":   "#EXTM3U\n#EXTINF:5,\nfirst.vtt\n#EXTINF:5,\nlast.vtt\n#EXT-X-ENDLIST\n",
+				"/first.vtt":   "WEBVTT\nX-TIMESTAMP-MAP=LOCAL:00:00:01.000,MPEGTS:990000\n\n00:00:01.000 --> 00:00:02.000\nFirst\n",
+				"/last.vtt":    "WEBVTT\nX-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:1350000\n\n00:00:01.000 --> 00:00:02.000\nSecond\n",
+				"/chosen.mp4":  "direct file",
+			}
+			if sharedHeader {
+				files["/subs.m3u8"] = "#EXTM3U\n#EXT-X-MAP:URI=\"first-header.vtt\"\n#EXTINF:5,\nfirst.vtt\n#EXT-X-MAP:URI=\"last-header.vtt\"\n#EXTINF:5,\nlast.vtt\n#EXT-X-ENDLIST\n"
+				for _, name := range []string{"first", "last"} {
+					header, cues, _ := strings.Cut(files["/"+name+".vtt"], "\n\n")
+					files["/"+name+"-header.vtt"] = header + "\n"
+					files["/"+name+".vtt"] = cues
+				}
+			}
+			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				b, ok := files[r.URL.Path]
+				if !ok {
+					http.NotFound(w, r)
+					return
+				}
+				fmt.Fprint(w, b)
+			}))
+			defer s.Close()
+			svc := downloadService(t)
+			vs, err := svc.FindVideos(t.Context(), s.URL+"/master.m3u8", application.NetworkSettings{})
+			if err != nil || len(vs) != 1 || len(vs[0].Subtitles) != 1 || vs[0].Subtitles[0].Plan == nil || vs[0].Subtitles[0].Plan.SourcePage != s.URL+"/master.m3u8" {
+				t.Fatalf("missing English captions: %v %v", vs, err)
+			}
+			sel := application.VideoSelection{Title: "Lecture", Format: application.VideoFormat{URL: s.URL + "/chosen.mp4", Extension: "mp4"}, Subtitle: &vs[0].Subtitles[0]}
+			_, err = svc.AddVideos(t.Context(), []application.VideoSelection{sel}, svc.Snapshot().Directory, 0, application.NetworkSettings{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, r := range svc.Snapshot().Tasks {
+				end := awaitTask(t, svc, r.ID, func(v application.TaskDTO) bool { return v.Status == "complete" || v.Status == "error" })
+				if end.Status != "complete" {
+					t.Fatal(end.Failure)
+				}
+			}
+			b, err := os.ReadFile(filepath.Join(svc.Snapshot().Directory, "Lecture.en.vtt"))
+			if err != nil || strings.Count(string(b), "WEBVTT") != 1 || !strings.Contains(string(b), "00:00:01.000 --> 00:00:02.000\nFirst") || !strings.Contains(string(b), "00:00:06.000 --> 00:00:07.000\nSecond") {
+				t.Fatalf("invalid sidecar %q, %v", b, err)
+			}
+		})
 	}
 }
 

@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"skiff/internal/contexts/transfer/domain"
 	"skiff/internal/contexts/transfer/infrastructure/persistence"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -35,12 +36,12 @@ func (m mediaPage) hlsSubtitle(ctx context.Context, u string, attrs map[string]s
 		if err != nil {
 			return s, false
 		}
-		pieces, _, ok := hlsPieces(strings.Split(string(data), "\n"), base)
+		pieces, headers, _, ok := hlsPieces(strings.Split(string(data), "\n"), base)
 		if !ok {
 			return s, false
 		}
 		s.Extension = "vtt"
-		s.Plan = &application.MediaPlan{WebVTT: true, Tracks: [][]string{pieces}, Manifests: []domain.MediaManifest{manifest}}
+		s.Plan = &application.MediaPlan{WebVTT: true, CaptionHeaders: headers, Tracks: [][]string{pieces}, Manifests: []domain.MediaManifest{manifest}}
 		return s, true
 	}
 	return s, false
@@ -77,9 +78,11 @@ func cueClock(ms int64) string {
 
 // WebVTT segments may restart their local clock. MPEGTS maps it to the shared 90 kHz media timeline.
 type captionTrack struct {
-	origin int64
-	mapped bool
-	seen   map[string]bool
+	shared       bool
+	sharedOffset int64
+	origin       int64
+	mapped       bool
+	seen         map[string]bool
 }
 
 func (t *captionTrack) offset(header string) (int64, bool) {
@@ -118,17 +121,27 @@ func (t *captionTrack) offset(header string) (int64, bool) {
 	return 0, true
 }
 
-func (t *captionTrack) appendTo(out *bytes.Buffer, data []byte) error {
+func (t *captionTrack) appendTo(out *bytes.Buffer, data []byte, init bool) error {
 	raw := strings.ReplaceAll(strings.TrimPrefix(string(data), "\ufeff"), "\r\n", "\n")
 	blocks := captionGap.Split(strings.TrimSpace(raw), -1)
-	if !strings.HasPrefix(blocks[0], "WEBVTT") {
+	offset := t.sharedOffset
+	if signature := strings.Fields(blocks[0]); len(signature) > 0 && signature[0] == "WEBVTT" {
+		var ok bool
+		offset, ok = t.offset(blocks[0])
+		if !ok {
+			return application.ErrVideoSource
+		}
+		if init {
+			t.shared, t.sharedOffset = true, offset
+		}
+		blocks = blocks[1:]
+	} else if init || !t.shared {
 		return application.ErrVideoSource
 	}
-	offset, ok := t.offset(blocks[0])
-	if !ok {
-		return application.ErrVideoSource
-	}
-	for _, block := range blocks[1:] {
+	for _, block := range blocks {
+		if block == "" {
+			continue
+		}
 		if loc := cueTimes.FindStringSubmatchIndex(block); loc != nil {
 			start, a := cueMillis(block[loc[2]:loc[3]])
 			end, b := cueMillis(block[loc[4]:loc[5]])
@@ -136,6 +149,8 @@ func (t *captionTrack) appendTo(out *bytes.Buffer, data []byte) error {
 				return application.ErrVideoSource
 			}
 			block = block[:loc[2]] + cueClock(start+offset) + " --> " + cueClock(end+offset) + block[loc[5]:]
+		} else if first, _, _ := strings.Cut(block, "\n"); first != "STYLE" && first != "REGION" && first != "NOTE" && !strings.HasPrefix(first, "NOTE ") && !strings.HasPrefix(first, "NOTE\t") {
+			return application.ErrVideoSource
 		}
 		if !t.seen[block] {
 			out.WriteString(block + "\n\n")
@@ -160,7 +175,7 @@ func (w captionStream) Write(b []byte) (int, error) {
 	return n, err
 }
 
-func (p *mediaPieces) fetchCaption(ctx context.Context, client *http.Client, address, name string, w http.ResponseWriter, completed int64) (int64, error) {
+func (p *mediaPieces) fetchCaption(ctx context.Context, client *http.Client, address, name string, w http.ResponseWriter, completed int64, headers []int, part int) (int64, error) {
 	resp, err := openMediaSource(ctx, client, address)
 	if err != nil {
 		return 0, err
@@ -178,8 +193,9 @@ func (p *mediaPieces) fetchCaption(ctx context.Context, client *http.Client, add
 	if completed+n > maxCaptionTrack {
 		return 0, application.ErrVideoSource
 	}
-	track := captionTrack{seen: map[string]bool{}}
-	if err := track.appendTo(&bytes.Buffer{}, data); err != nil {
+	index, init := slices.BinarySearch(headers, part)
+	track := captionTrack{shared: index > 0, seen: map[string]bool{}}
+	if err := track.appendTo(&bytes.Buffer{}, data, init); err != nil {
 		return 0, err
 	}
 	if err := savePieceVersion(name, responseVersion(resp)); err != nil {
@@ -206,7 +222,8 @@ func publishCaptions(ctx context.Context, j *mediaJob) (string, error) {
 		if err != nil {
 			return "", downloadDirectoryError(err)
 		}
-		if err := track.appendTo(&out, data); err != nil {
+		_, init := slices.BinarySearch(j.spec.Media.CaptionHeaders, i)
+		if err := track.appendTo(&out, data, init); err != nil {
 			return "", err
 		}
 	}

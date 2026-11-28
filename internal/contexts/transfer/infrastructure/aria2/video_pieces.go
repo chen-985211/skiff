@@ -125,7 +125,7 @@ func (p *mediaPieces) serve(w http.ResponseWriter, r *http.Request, s applicatio
 			p.bytes.Store(size)
 			var n int64
 			if s.Media.WebVTT {
-				n, err = p.fetchCaption(r.Context(), client, address, name, w, size)
+				n, err = p.fetchCaption(r.Context(), client, address, name, w, size, s.Media.CaptionHeaders, k)
 			} else {
 				n, err = p.fetch(r.Context(), client, address, name, w)
 			}
