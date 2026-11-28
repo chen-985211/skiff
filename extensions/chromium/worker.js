@@ -24,29 +24,50 @@ async function selectedLinks(tab, frameId, plainText = "") {
       func: () => {
         const selection = window.getSelection();
         if (!selection?.rangeCount || selection.isCollapsed) return [];
-        const range = selection.getRangeAt(0);
+        const range = selection.getRangeAt(0).cloneRange();
         const node = range.commonAncestorContainer;
-        const parent =
-          node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
-        const enclosingLink = parent?.closest("a[href]");
-        if (enclosingLink) {
-          return /^https?:\/\//i.test(enclosingLink.href)
-            ? [enclosingLink.href]
+        const root = node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
+        const isVisible = (link) => link.checkVisibility({ visibilityProperty: true });
+        const enclosing = root.closest?.("a[href]");
+        if (enclosing) {
+          return isVisible(enclosing) && /^https?:\/\//i.test(enclosing.href)
+            ? [enclosing.href]
             : [];
         }
-        const selected = range.cloneContents();
-        for (const link of selected.querySelectorAll("a[href]")) {
-          link.replaceWith(/^https?:\/\//i.test(link.href) ? " " + link.href + " " : " ");
+        const plainUrls = (text) => text.split(/\s+/).filter((url) => /^https?:\/\//i.test(url));
+        const links = [...root.querySelectorAll("a[href]")].filter(
+          (link) => range.intersectsNode(link) && isVisible(link),
+        );
+        if (!links.length) return plainUrls(selection.toString());
+
+        // Read rendered text between links. Selection supplies the same visible
+        // text and block separators that copying the selection would produce.
+        const { anchorNode, anchorOffset, focusNode, focusOffset } = selection;
+        const rest = range.cloneRange();
+        const urls = [];
+        const readText = (part) => {
+          if (part.collapsed) return;
+          selection.setBaseAndExtent(part.startContainer, part.startOffset, part.endContainer, part.endOffset);
+          for (const url of plainUrls(selection.toString())) urls.push(url);
+        };
+        try {
+          for (const link of links) {
+            const bounds = document.createRange();
+            bounds.selectNode(link);
+            if (rest.comparePoint(bounds.startContainer, bounds.startOffset) >= 0) {
+              const before = rest.cloneRange();
+              before.setEndBefore(link);
+              readText(before);
+            }
+            if (/^https?:\/\//i.test(link.href)) urls.push(link.href);
+            if (rest.comparePoint(bounds.endContainer, bounds.endOffset) > 0) return urls;
+            rest.setStartAfter(link);
+          }
+          readText(rest);
+          return urls;
+        } finally {
+          selection.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset);
         }
-        // textContent joins adjacent blocks, including the text on either side of a line break.
-        const blocks = "br,p,div,li,td,th,pre,h1,h2,h3,h4,h5,h6,section,article,blockquote";
-        for (const block of selected.querySelectorAll(blocks)) {
-          block.before(" ");
-          block.after(" ");
-        }
-        return selected.textContent
-          .split(/\s+/)
-          .filter((url) => /^https?:\/\//i.test(url));
       },
     });
     return result;

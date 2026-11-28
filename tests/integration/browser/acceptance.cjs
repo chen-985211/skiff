@@ -44,11 +44,12 @@ const { chromium } = require(
       }),
       "extension must be enabled on the active fixture tab",
     );
-    await ordinary.locator("#batch").evaluate((el) => {
+    const selectedText = await ordinary.locator("#batch").evaluate((el) => {
       const range = document.createRange();
       range.selectNodeContents(el);
-      getSelection().removeAllRanges();
-      getSelection().addRange(range);
+      const selection = getSelection();
+      selection.setBaseAndExtent(range.endContainer, range.endOffset, range.startContainer, range.startOffset);
+      return selection.toString();
     });
     const browserCDP = await context.browser().newBrowserCDPSession();
     const { targetInfos } = await browserCDP.send("Target.getTargets", {
@@ -65,6 +66,12 @@ const { chromium } = require(
         targetId: targetInfo.targetId,
       }),
     ]);
+    assert.equal(await ordinary.evaluate(() => getSelection().toString()), selectedText);
+    assert.ok(await ordinary.locator("#batch").evaluate((el) => {
+      const selection = getSelection();
+      return selection.anchorNode === el && selection.anchorOffset === el.childNodes.length &&
+        selection.focusNode === el && selection.focusOffset === 0;
+    }), "sending must preserve the original backwards selection");
     await tab.locator("#pairCode").fill(process.env.SKIFF_TEST_PAIRING);
     await tab.locator("#connect").click();
     await tab.locator("#connection[data-connected=true]").waitFor();
