@@ -46,15 +46,16 @@ func TestReopeningMediaCacheReclaimsOnlyAbandonedPieces(t *testing.T) {
 func TestSegmentedVideoResumesAtInterruptedSegment(t *testing.T) {
 	dir := t.TempDir()
 	mediaTool(t, "ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=128x96:rate=8", "-t", "3", "-c:v", "libx264", "-g", "8", "-sc_threshold", "0", "-f", "hls", "-hls_time", "1", filepath.Join(dir, "film.m3u8"))
-	for _, mode := range []string{"pause", "offline", "head-missing-tag", "gzip-vary", "gzip-only recovery"} {
+	for _, mode := range []string{"pause", "offline", "head-missing-tag", "gzip-vary", "gzip-only recovery", "gzip without range"} {
 		t.Run(mode, func(t *testing.T) {
-			var firstGets atomic.Int32
+			var firstGets, conditionalGets atomic.Int32
+			gzipVariant := mode == "gzip-vary" || mode == "gzip without range"
 			var online atomic.Bool
 			var once sync.Once
 			second := make(chan struct{})
 			files := http.FileServer(http.Dir(dir))
 			var compressed bytes.Buffer
-			if mode == "gzip-vary" {
+			if gzipVariant {
 				source, err := os.ReadFile(filepath.Join(dir, "film0.ts"))
 				if err != nil {
 					t.Fatal(err)
@@ -74,15 +75,19 @@ func TestSegmentedVideoResumesAtInterruptedSegment(t *testing.T) {
 				switch r.URL.Path {
 				case "/film0.ts":
 					if r.Method == http.MethodGet && r.Header.Get("Range") == "" {
-						firstGets.Add(1)
+						if r.Header.Get("If-Match") != "" {
+							conditionalGets.Add(1)
+						} else {
+							firstGets.Add(1)
+						}
 					}
-					if mode == "gzip-vary" {
+					if gzipVariant {
 						w.Header().Set("Vary", "Accept-Encoding")
 						if r.Method == http.MethodHead {
 							w.WriteHeader(http.StatusMethodNotAllowed)
 							return
 						}
-						if r.Header.Get("Accept-Encoding") == "gzip" {
+						if r.Header.Get("Accept-Encoding") == "gzip" && (mode != "gzip without range" || r.Header.Get("Range") == "") {
 							w.Header().Set("ETag", "\"compressed\"")
 							w.Header().Set("Content-Encoding", "gzip")
 							http.ServeContent(w, r, "film0.ts", time.Time{}, bytes.NewReader(compressed.Bytes()))
@@ -137,6 +142,9 @@ func TestSegmentedVideoResumesAtInterruptedSegment(t *testing.T) {
 			task := awaitTask(t, s, id, func(v application.TaskDTO) bool { return v.Status == "complete" || v.Status == "error" })
 			if task.Status != "complete" {
 				t.Fatal(task)
+			}
+			if mode == "gzip without range" && conditionalGets.Load() != 1 {
+				t.Errorf("expected one full conditional verification, got %d", conditionalGets.Load())
 			}
 			if n := firstGets.Load(); n != 1 {
 				t.Errorf("completed first segment fetched %d times", n)

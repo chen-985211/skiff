@@ -152,15 +152,22 @@ func (p cachedPieceCheck) verify(ctx context.Context, client *http.Client, trans
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	for _, method := range []string{http.MethodHead, http.MethodGet} {
-		req, err := http.NewRequestWithContext(probeCtx, method, p.address, nil)
+	// A server may disable compression for HEAD or byte ranges. Only the
+	// original full GET is authoritative when those cheaper probes disagree.
+	probes := [...]struct {
+		method string
+		ranged bool
+	}{{http.MethodHead, false}, {http.MethodGet, true}, {http.MethodGet, false}}
+	for _, probe := range probes {
+		fullGet := probe.method == http.MethodGet && !probe.ranged
+		req, err := http.NewRequestWithContext(probeCtx, probe.method, p.address, nil)
 		if err != nil {
 			return application.ErrVideoSource
 		}
 		key, value, _ := strings.Cut(conditionalHeader(v), ": ")
 		req.Header.Set(key, value)
 		req.Header.Set("Accept-Encoding", mediaAcceptEncoding)
-		if method == http.MethodGet {
+		if probe.ranged {
 			req.Header.Set("Range", "bytes=0-0")
 		}
 		resp, err := client.Do(req)
@@ -169,15 +176,16 @@ func (p cachedPieceCheck) verify(ctx context.Context, client *http.Client, trans
 		}
 		resp.Body.Close()
 		switch resp.StatusCode {
-		case http.StatusMethodNotAllowed, http.StatusNotImplemented, http.StatusForbidden:
-			if method == http.MethodHead {
+		case http.StatusMethodNotAllowed, http.StatusNotImplemented, http.StatusForbidden, http.StatusRequestedRangeNotSatisfiable:
+			if !fullGet {
 				continue
 			}
 		case http.StatusPreconditionFailed:
-			// Some servers omit the representation's ETag on HEAD and reject
-			// the precondition even though a conditional GET still succeeds.
-			if method == http.MethodHead {
+			if !fullGet {
 				continue
+			}
+			if resp.Request.URL.String() != v.Resource {
+				return p.compareContents(ctx, client, transfer)
 			}
 			return domain.ErrorCode(domain.SourceChanged)
 		case http.StatusOK, http.StatusPartialContent:
@@ -188,10 +196,13 @@ func (p cachedPieceCheck) verify(ctx context.Context, client *http.Client, trans
 				return p.compareContents(ctx, client, transfer)
 			}
 			if v.Changed(current) {
+				if !fullGet {
+					continue
+				}
 				return domain.ErrorCode(domain.SourceChanged)
 			}
 			if v.ETag != "" && current.ETag == "" || v.LastModified != "" && current.LastModified == "" {
-				if method == http.MethodHead {
+				if !fullGet {
 					continue
 				}
 				return domain.ErrorCode(domain.CheckpointUnverified)
