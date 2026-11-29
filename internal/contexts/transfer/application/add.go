@@ -159,6 +159,7 @@ func (s *Service) queueDownloads(ctx context.Context, inputs []downloadInput, re
 	}
 	oldTasks, oldDir := slices.Clone(s.tasks), s.directory
 	var candidates []OutputCandidate
+	var queuedRetryAt []time.Time
 	for i, input := range inputs {
 		task := domain.NewTask("", input.url, directory)
 		ownerName := queuedVideoNames[input.subtitleFor]
@@ -211,6 +212,7 @@ func (s *Service) queueDownloads(ctx context.Context, inputs []downloadInput, re
 		candidates = append(candidates, OutputCandidate{ID: r.ID, Name: name, Group: input.group, Stem: input.stem})
 		task.SetVersion(sources[i].SourceVersion)
 		task.PlanConnections(limit, sources[i].RangeBytes)
+		queuedRetryAt = append(queuedRetryAt, sources[i].RetryAt)
 		s.tasks = append(s.tasks, task)
 	}
 	result.Added = len(s.tasks) - len(oldTasks)
@@ -252,9 +254,15 @@ func (s *Service) queueDownloads(ctx context.Context, inputs []downloadInput, re
 		return BatchResult{}, err
 	}
 	var failures []error
-	for i := len(oldTasks); i < len(s.tasks); i++ {
-		task := &s.tasks[i]
-		if err := s.enqueue(ctx, transferSpec(task.Record(), false)); err != nil {
+	for i, retryAt := range queuedRetryAt {
+		task := &s.tasks[len(oldTasks)+i]
+		spec := transferSpec(task.Record(), false)
+		if retryAt.After(time.Now()) {
+			task.Mark(domain.WaitingNetwork, "")
+			s.scheduleNetworkRecovery(spec, retryAt)
+			continue
+		}
+		if err := s.enqueue(ctx, spec); err != nil {
 			task.MarkFailure(CodeOf(err), err.Error())
 			task.SetBrowserEnqueueFailed(opts.browserID != "")
 			failures = append(failures, err)

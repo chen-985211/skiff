@@ -102,6 +102,51 @@ func TestReopenNetworkWaitAsManuallyResumable(t *testing.T) {
 	}
 }
 
+type throttledProbeEngine struct {
+	fakeEngine
+	url     string
+	retryAt time.Time
+}
+
+func (e *throttledProbeEngine) InspectRequest(ctx context.Context, spec application.TransferSpec, ranges bool) (application.SourceInfo, error) {
+	if spec.URL == e.url {
+		return application.SourceInfo{RetryAt: e.retryAt}, nil
+	}
+	return e.fakeEngine.InspectRequest(ctx, spec, ranges)
+}
+
+func TestInitialRetryAfterOnlyDefersMatchingBatchItem(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const existing, limited, healthy = "https://example.test/existing", "https://example.test/limited", "https://example.test/healthy"
+		e := &throttledProbeEngine{url: limited, retryAt: time.Now().Add(time.Hour)}
+		repo := &fakeRepo{}
+		n := 0
+		s := application.New(e, repo, t.TempDir(), func() string { n++; return fmt.Sprint(n) })
+		if err := s.Open(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		dir := s.Snapshot().Directory
+		if _, err := s.Add(t.Context(), existing, dir); err != nil {
+			t.Fatal(err)
+		}
+		got, err := s.AddBatch(t.Context(), strings.Join([]string{existing, limited, healthy}, "\n"), dir)
+		if err != nil || got.Added != 2 || got.Duplicates != 1 {
+			t.Fatal(got, err)
+		}
+		if len(e.enqueued) != 2 || e.enqueued[1].URL != healthy || repo.state.Tasks[1].Status != domain.WaitingNetwork {
+			t.Fatalf("expected only the healthy new item to start: %d enqueues, limited task %s", len(e.enqueued), repo.state.Tasks[1].Status)
+		}
+		time.Sleep(time.Hour - time.Nanosecond)
+		if err := s.RecoverNetwork(t.Context()); err != nil || len(e.enqueued) != 2 {
+			t.Fatal("started before deadline", err)
+		}
+		time.Sleep(time.Nanosecond)
+		if err := s.RecoverNetwork(t.Context()); err != nil || len(e.enqueued) != 3 || e.enqueued[2].URL != limited {
+			t.Fatal("did not start at deadline", err)
+		}
+	})
+}
+
 type recoveringMirrors struct {
 	fakeEngine
 	available map[string]string

@@ -97,6 +97,11 @@ func (s *Service) takeProbes(ctx context.Context, due time.Time) []recoveryProbe
 	return probes
 }
 
+func (s *Service) scheduleNetworkRecovery(spec TransferSpec, retryAt time.Time) {
+	s.deferSource(spec.ID, spec.URL, retryAt)
+	s.networkWait[spec.ID] = &networkWait{delay: time.Second, next: time.Now().Add(time.Second)}
+}
+
 // Caller holds the queue lock. A server deadline follows the URL even if the
 // task switches mirrors and later considers the previous source again.
 func (s *Service) deferSource(id, url string, until time.Time) {

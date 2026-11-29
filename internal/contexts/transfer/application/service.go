@@ -613,8 +613,7 @@ func (s *Service) refresh(ctx context.Context) ([]domain.Record, error) {
 					return nil, err
 				}
 				o.Status, o.Error, o.Failure = string(domain.WaitingNetwork), "", ""
-				s.deferSource(before.ID, transferSpec(before, false).URL, o.RetryAt)
-				s.networkWait[before.ID] = &networkWait{delay: time.Second, next: time.Now().Add(time.Second)}
+				s.scheduleNetworkRecovery(transferSpec(before, false), o.RetryAt)
 			}
 			apply(&s.tasks[i], o)
 			after := s.tasks[i].Record()

@@ -16,6 +16,61 @@ import (
 	"time"
 )
 
+func TestInitialProbeHonorsRetryAfter(t *testing.T) {
+	for _, tc := range []struct {
+		probe  string
+		status int
+	}{
+		{http.MethodHead, http.StatusTooManyRequests},
+		{http.MethodGet, http.StatusServiceUnavailable},
+	} {
+		t.Run(tc.probe, func(t *testing.T) {
+			t.Parallel()
+			var retryAt atomic.Int64
+			source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				deadline := retryAt.Load()
+				if deadline == 0 {
+					if tc.probe == http.MethodGet && r.Method == http.MethodHead {
+						w.WriteHeader(http.StatusMethodNotAllowed)
+						return
+					}
+					if r.Method != tc.probe || r.Method == http.MethodGet && r.Header.Get("Range") != "bytes=0-0" {
+						t.Errorf("unexpected initial probe: %s %q", r.Method, r.Header.Get("Range"))
+					}
+					until := time.Now().Add(3 * time.Second)
+					header := "3"
+					if tc.probe == http.MethodGet {
+						until = until.UTC().Truncate(time.Second)
+						header = until.Format(http.TimeFormat)
+					}
+					retryAt.Store(until.UnixNano())
+					w.Header().Set("Retry-After", header)
+					w.WriteHeader(tc.status)
+					return
+				}
+				if time.Now().UnixNano() < deadline {
+					t.Errorf("%s request before the advertised Retry-After deadline", r.Method)
+				}
+				fmt.Fprint(w, "downloaded after backoff")
+			}))
+			defer source.Close()
+			svc := downloadService(t)
+			if n, err := svc.Add(t.Context(), source.URL+"/file", svc.Snapshot().Directory); err != nil || n != 1 {
+				t.Fatalf("add = %d, %v", n, err)
+			}
+			task := svc.Snapshot().Tasks[0]
+			if task.Status != "waiting_network" {
+				t.Errorf("status after initial probe = %s, want waiting_network", task.Status)
+			}
+			done := awaitTask(t, svc, task.ID, func(v application.TaskDTO) bool { return v.Status == "complete" || v.Status == "error" })
+			data, err := os.ReadFile(done.Path)
+			if err != nil || done.Status != "complete" || string(data) != "downloaded after backoff" {
+				t.Fatalf("download after deadline: %s, %q, %v", done.Status, data, err)
+			}
+		})
+	}
+}
+
 func TestDataResponse503RecoversAtServerDeadline(t *testing.T) {
 	t.Parallel()
 	file := filepath.Join(t.TempDir(), "part.ts")
