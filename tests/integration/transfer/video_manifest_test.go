@@ -26,7 +26,8 @@ func TestVideoManifestMergeRetry(t *testing.T) {
 			var source string
 			if kind == "dash" {
 				source = "movie.mpd"
-				mediaTool(t, "ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=4", "-f", "lavfi", "-i", "sine=frequency=440", "-t", "2", "-c:v", "libx264", "-c:a", "aac", "-f", "dash", cwd(source))
+				// The DASH muxer uses URL separators to locate the manifest's sibling segments.
+				mediaTool(t, "ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=4", "-f", "lavfi", "-i", "sine=frequency=440", "-t", "2", "-c:v", "libx264", "-c:a", "aac", "-f", "dash", filepath.ToSlash(cwd(source)))
 			} else {
 				source = "master.m3u8"
 				mediaTool(t, "ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=4", "-t", "2", "-c:v", "libx264", "-f", "hls", "-hls_time", "1", cwd("video.m3u8"))
