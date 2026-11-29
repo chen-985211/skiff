@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"io"
 	"os"
+	"path/filepath"
 )
 
 // A response with no declared length can finish without an aria2 control
@@ -35,7 +36,7 @@ func (c *Client) saveUnpolledDirectVideos(ctx context.Context) error {
 		if err != nil {
 			return downloadDirectoryError(err)
 		}
-		if path != "" && path == task.Files[0].Path {
+		if path != "" && path == filepath.FromSlash(task.Files[0].Path) {
 			if _, err := mediaInputReady(j.dir, true); err != nil {
 				return downloadDirectoryError(err)
 			}
