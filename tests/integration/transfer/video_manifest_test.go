@@ -135,19 +135,23 @@ func TestVideoMissingSegmentShowsFileError(t *testing.T) {
 }
 
 func TestHLSSubtitlePlaylistFollowsVideoTime(t *testing.T) {
-	for _, mode := range []string{"embedded", "shared", "restored shared", "restored cached header"} {
+	for _, mode := range []string{"embedded", "extensionless playlist", "shared", "restored shared", "restored cached header"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
+			playlist := "subs.m3u8"
+			if mode == "extensionless playlist" {
+				playlist = "captions?id=en"
+			}
 			files := map[string]string{
-				"/master.m3u8": "#EXTM3U\n#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"s\",LANGUAGE=\"en\",NAME=\"English\",URI=\"subs.m3u8\"\n#EXT-X-STREAM-INF:BANDWIDTH=100,SUBTITLES=\"s\"\nvideo.m3u8\n",
+				"/master.m3u8": fmt.Sprintf("#EXTM3U\n#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"s\",LANGUAGE=\"en\",NAME=\"English\",URI=%q\n#EXT-X-STREAM-INF:BANDWIDTH=100,SUBTITLES=\"s\"\nvideo.m3u8\n", playlist),
 				"/video.m3u8":  "#EXTM3U\n#EXTINF:5,\nvideo.ts\n#EXT-X-ENDLIST\n",
-				"/subs.m3u8":   "#EXTM3U\n#EXTINF:5,\nfirst.vtt\n#EXTINF:5,\nlast.vtt\n#EXT-X-ENDLIST\n",
+				"/" + playlist: "#EXTM3U\n#EXTINF:5,\nfirst.vtt\n#EXTINF:5,\nlast.vtt\n#EXT-X-ENDLIST\n",
 				"/first.vtt":   "WEBVTT\nX-TIMESTAMP-MAP=LOCAL:00:00:01.000,MPEGTS:990000\n\n00:00:01.000 --> 00:00:02.000\nFirst\n",
 				"/last.vtt":    "WEBVTT\nX-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:1350000\n\n00:00:01.000 --> 00:00:02.000\nSecond\n",
 				"/chosen.mp4":  "direct file",
 			}
-			if mode != "embedded" {
-				files["/subs.m3u8"] = "#EXTM3U\n#EXT-X-MAP:URI=\"first-header.vtt\"\n#EXTINF:5,\nfirst.vtt\n#EXT-X-MAP:URI=\"last-header.vtt\"\n#EXTINF:5,\nlast.vtt\n#EXT-X-ENDLIST\n"
+			if mode == "shared" || strings.HasPrefix(mode, "restored") {
+				files["/"+playlist] = "#EXTM3U\n#EXT-X-MAP:URI=\"first-header.vtt\"\n#EXTINF:5,\nfirst.vtt\n#EXT-X-MAP:URI=\"last-header.vtt\"\n#EXTINF:5,\nlast.vtt\n#EXT-X-ENDLIST\n"
 				for _, name := range []string{"first", "last"} {
 					header, cues, _ := strings.Cut(files["/"+name+".vtt"], "\n\n")
 					files["/"+name+"-header.vtt"] = header + "\n"
@@ -155,7 +159,7 @@ func TestHLSSubtitlePlaylistFollowsVideoTime(t *testing.T) {
 				}
 			}
 			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				b, ok := files[r.URL.Path]
+				b, ok := files[r.URL.RequestURI()]
 				if !ok {
 					http.NotFound(w, r)
 					return

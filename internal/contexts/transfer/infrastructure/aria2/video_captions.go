@@ -30,6 +30,10 @@ func hlsSubtitle(u string, attrs map[string]string) (application.VideoSubtitle, 
 		label = language
 	}
 	s := application.VideoSubtitle{URL: u, Language: language, Label: label, Extension: application.MediaExtension(u)}
+	if s.Extension == "" {
+		// EXT-X-MEDIA identifies the subtitle playlist even without a URL suffix.
+		s.Extension = "m3u8"
+	}
 	return s, s.Extension == "vtt" || s.Extension == "srt" || s.Extension == "m3u8"
 }
 
