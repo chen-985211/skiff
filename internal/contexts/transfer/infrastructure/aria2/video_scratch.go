@@ -115,6 +115,10 @@ func (s targetScratch) remove(extras []string) error {
 	if err != nil || len(entries) > 0 {
 		return err
 	}
+	// Windows cannot remove the directory while our root handle is open.
+	if err := root.Close(); err != nil {
+		return err
+	}
 	now, err := os.Lstat(dir)
 	if err != nil {
 		return err
