@@ -88,6 +88,19 @@ func TestUnsupportedResumeViewExplainsAndConfirmsRestart(t *testing.T) {
 	}
 }
 
+func TestUnverifiedResumeExplainsVersionAndPreservesFile(t *testing.T) {
+	v := presentation.New(nil, presentation.Actions{})
+	v.Ready = true
+	v.Snapshot.Tasks = []application.TaskDTO{{ID: "a", Name: "release.zip", Status: "error", Failure: application.FailureCheckpointUnverified, CanRestart: true}}
+	tt := interactionScene(v, 800, 560)
+	if !tt.HasText("无法确认远端文件版本。已保留部分文件，可另存重下") {
+		t.Fatal("missing version evidence should be explained on the task")
+	}
+	if err := tt.Click("从头下载"); err != nil || !tt.HasText("原来的未完成文件会保留，新下载使用不同文件名。") {
+		t.Fatal("fresh download should explain where both files go", err)
+	}
+}
+
 func TestRestartsKeepStableFileNameAcrossLegacyRecords(t *testing.T) {
 	const legacy = "__down.restart-b3d04c91886174e7.restart-e431adf7fc711393"
 	f, r := &fakeEngine{}, &fakeRepo{state: application.State{Version: 1, Tasks: []domain.Record{{ID: "a", Name: legacy, OutputName: legacy, URL: "https://example.org/__down", Directory: t.TempDir(), Status: domain.Failed}}}}

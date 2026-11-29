@@ -74,16 +74,13 @@ func (c *Client) ProbeResume(ctx context.Context, s application.TransferSpec, co
 		return application.ResumeProbe{}, application.ErrDownloadNotFound
 	case http.StatusOK, http.StatusPartialContent, http.StatusRequestedRangeNotSatisfiable:
 		rangeValue := resp.Header.Get("Content-Range")
-		size := resp.ContentLength
-		if resp.StatusCode != http.StatusOK {
-			_, length, _ := strings.Cut(rangeValue, "/")
-			size, _ = strconv.ParseInt(length, 10, 64)
+		current := fileResponseVersion(resp)
+		if completed > 0 && s.Version.Resource != "" {
+			if err := s.Version.CheckResume(current); err != nil {
+				return application.ResumeProbe{}, err
+			}
 		}
-		current := responseVersion(resp)
-		if completed > 0 && s.Version.Resource != "" && current.Resource != s.Version.Resource {
-			return application.ResumeProbe{}, domain.ErrorCode(domain.SourceChanged)
-		}
-		if s.Version.Changed(current) || completed > 0 && total > 0 && size > 0 && size != total {
+		if s.Version.Changed(current) || completed > 0 && total > 0 && current.Length > 0 && current.Length != total {
 			return application.ResumeProbe{}, domain.ErrorCode(domain.SourceChanged)
 		}
 		if resp.StatusCode == http.StatusRequestedRangeNotSatisfiable || completed > 0 && (resp.StatusCode != http.StatusPartialContent || !strings.HasPrefix(rangeValue, "bytes "+offset+"-")) {

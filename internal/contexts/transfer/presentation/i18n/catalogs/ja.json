@@ -377,7 +377,7 @@
   "settings.reduceMotion": "システムで動きの抑制が有効です",
   "settings.theme": "テーマ",
   "task.backToQueue": "タスク一覧に戻る",
-  "task.checkpointUnverified": "ローカルのダウンロード記録を確認できませんでした。途中のファイルは保持されています。最初からダウンロードできます",
+  "task.checkpointUnverified": "配信元のファイルのバージョンを確認できませんでした。ダウンロード途中のファイルを残したまま、別名でダウンロードし直せます",
   "task.complete": "完了",
   "task.confirmRestart": "最初からダウンロードし直しますか？",
   "task.details": "詳細",

@@ -377,7 +377,7 @@
   "settings.reduceMotion": "Reduce Motion is enabled",
   "settings.theme": "Theme",
   "task.backToQueue": "Back to downloads",
-  "task.checkpointUnverified": "The local download record could not be verified. Your partial file was kept. You can start over.",
+  "task.checkpointUnverified": "Couldn’t verify the remote file version. Your partial file was kept. You can download a new copy.",
   "task.complete": "Completed",
   "task.confirmRestart": "Start the download over?",
   "task.details": "Details",

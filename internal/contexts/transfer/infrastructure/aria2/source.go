@@ -116,13 +116,29 @@ func inspectRange(client *http.Client, head *http.Request, ranges bool, info app
 func responseVersion(resp *http.Response) domain.SourceVersion {
 	v := domain.SourceVersion{Resource: resp.Request.URL.String()}
 	tag := resp.Header.Get("ETag")
-	if len(tag) >= 2 && strings.HasPrefix(tag, `"`) && strings.HasSuffix(tag, `"`) && !strings.ContainsAny(tag[1:len(tag)-1], "\r\n\"") {
+	if domain.IsStrongETag(tag) {
 		v.ETag = tag
 	} else if modified, err := http.ParseTime(resp.Header.Get("Last-Modified")); err == nil {
 		// HTTP dates have one-second resolution. Only use an old enough
 		// Last-Modified value as a strong validator (RFC 9110 §8.8.2.2).
 		if date, err := http.ParseTime(resp.Header.Get("Date")); err == nil && date.Sub(modified) >= time.Minute {
 			v.LastModified = modified.UTC().Format(http.TimeFormat)
+		}
+	}
+	return v
+}
+
+func fileResponseVersion(resp *http.Response) domain.SourceVersion {
+	v := responseVersion(resp)
+	switch resp.StatusCode {
+	case http.StatusOK:
+		v.Length = max(0, resp.ContentLength)
+	case http.StatusPartialContent, http.StatusRequestedRangeNotSatisfiable:
+		// Content-Length on a ranged response describes only this response body.
+		span, bytesUnit := strings.CutPrefix(resp.Header.Get("Content-Range"), "bytes ")
+		_, total, found := strings.Cut(span, "/")
+		if size, err := strconv.ParseUint(total, 10, 63); bytesUnit && found && err == nil {
+			v.Length = int64(size)
 		}
 	}
 	return v

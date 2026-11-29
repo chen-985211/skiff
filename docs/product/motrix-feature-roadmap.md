@@ -16,9 +16,13 @@
 
 ## P0 桌面下载连续性
 
-- [ ] **01 临时签名链接续传**　GitHub Releases、对象存储等来源可能在两次请求间更换下载签名。Skiff 应在确认仍是同一文件后复用已完成的分片。在 macOS 本地集成对照中，两组任务都在约 1 MiB 时暂停。签名固定的一组完成了下载，仅轮换签名的一组报「来源已变化」。[Skiff 恢复判断](../../internal/contexts/transfer/infrastructure/aria2/recovery.go) · [Motrix 签名重定向续传说明](https://github.com/agalwood/Motrix/blob/v2.4.7/docs/release-notes/2.4.7.zh-CN.md)
+- [x] **01 临时签名链接续传**　GitHub Releases、对象存储等来源可能在两次请求间更换下载签名。原版本会在签名轮换后提示「来源已变化」。现在，若最终主机、路径和影响内容的参数一致，且强 ETag 与完整文件长度均匹配，Skiff 会沿用原任务和已下载分片。[Skiff 版本校验](../../internal/contexts/transfer/domain/source_version.go) · [Motrix 签名重定向续传说明](https://github.com/agalwood/Motrix/blob/v2.4.7/docs/release-notes/2.4.7.zh-CN.md)
 
   **验收**　用两个本地 HTTP 服务模拟发布页和文件存储。固定原始链接、最终主机与路径、文件长度和强 ETag，只轮换已识别的签名参数。分别走「暂停后继续」和「断网后恢复」两条路径，核对两次都沿用原任务，已完成的完整分片没有重新传输，成品 SHA-256 与原件一致。再分别测试文件版本变化、路径变化、影响内容的查询参数变化，以及签名轮换后缺少版本证据。每种情况都应保留部分文件，说明原因，允许另存重下。
+
+  **识别范围**　支持 S3 和 Google Cloud Storage 的 V4 签名、Azure Blob SAS，以及 GitHub 发布资产主机上随 SAS 轮换的 JWT。`versionId`、`generation`、`snapshot` 等对象选择参数仍参与文件身份校验。
+
+  **验收记录（2026-11-30，macOS）**　使用两个本地 HTTP 服务和独立 aria2 进程，4 MiB 样本在约 1.5 MiB 处中断。两条恢复路径均写回原文件，已完成的 1 MiB 分片没有整片重传，成品 SHA-256 与原件一致。改变 ETag、长度、路径或 `versionId`，任务会提示来源变化。若原始 ETag 只出现在 HEAD，或恢复探测、实际取数时缺少强 ETag，任务会提示无法确认版本。每种拒绝场景都实际执行了另存重下，并核对原部分文件和 `.aria2` 续传记录的 SHA-256 保持一致。[9 个双服务集成场景](../../tests/integration/transfer/signed_resume_test.go) · [签名参数和旧任务回归](../../tests/unit/transfer/signed_source_test.go) · [提示与另存确认](../../tests/unit/transfer/resume_test.go)
 
 - [ ] **02 关窗后继续下载**　用户可把 Skiff 留在 macOS 菜单栏或系统托盘，从那里重新打开主窗口，也可明确选择「退出」。当前关闭最后一个窗口会退出应用并停止引擎。[Skiff 窗口生命周期](../../internal/platform/desktop/app.go) · [Motrix 托盘与窗口行为](https://motrix.app/zh/manual/interface-overview/)
 

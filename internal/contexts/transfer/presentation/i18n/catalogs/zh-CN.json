@@ -377,7 +377,7 @@
   "settings.reduceMotion": "系统已启用减少动态效果",
   "settings.theme": "主题",
   "task.backToQueue": "返回任务列表",
-  "task.checkpointUnverified": "无法校验本地下载记录。已保留部分文件，可从头下载",
+  "task.checkpointUnverified": "无法确认远端文件版本。已保留部分文件，可另存重下",
   "task.complete": "已完成",
   "task.confirmRestart": "从头重新下载？",
   "task.details": "详情",

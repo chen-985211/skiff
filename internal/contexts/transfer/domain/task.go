@@ -37,18 +37,6 @@ func (t *Task) SetFTPLogin(user, password string) {
 const SourceChanged = "source_changed"
 const CheckpointUnverified = "checkpoint_unverified"
 
-// SourceVersion identifies the representation selected by the original HTTP request.
-type SourceVersion struct {
-	Resource, ETag, LastModified string
-}
-
-func (v SourceVersion) Verified() bool { return v.ETag != "" || v.LastModified != "" }
-
-func (v SourceVersion) Changed(other SourceVersion) bool {
-	return v.ETag != "" && other.ETag != "" && v.ETag != other.ETag ||
-		v.LastModified != "" && other.LastModified != "" && v.LastModified != other.LastModified
-}
-
 const (
 	Prioritize Command = "prioritize"
 	Pause      Command = "pause"

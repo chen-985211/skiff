@@ -377,7 +377,7 @@
   "settings.reduceMotion": "系統已開啟減少動態效果",
   "settings.theme": "主題",
   "task.backToQueue": "返回任務清單",
-  "task.checkpointUnverified": "無法驗證本地下載記錄。已保留部分檔案，可從頭下載",
+  "task.checkpointUnverified": "無法確認遠端檔案版本。已保留部分檔案，可用其他檔名重新下載",
   "task.complete": "已完成",
   "task.confirmRestart": "從頭重新下載？",
   "task.details": "詳細資訊",

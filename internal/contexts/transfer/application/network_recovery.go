@@ -199,12 +199,15 @@ func (s *Service) confirmSource(ctx context.Context, id string, actual domain.So
 	task := &s.tasks[i]
 	r := task.Record()
 	if r.SourceConfirmed || r.Completed > 0 {
-		expected := r.Version
+		spec := transferSpec(r, false)
+		expected := spec.Version
 		if expected.Resource == "" {
-			expected.Resource = transferSpec(r, false).URL
+			// With no recorded final URL, the original request is the only known resource.
+			expected.Resource = spec.URL
+			expected.Length = 0
 		}
-		if expected.Resource != actual.Resource || expected.Changed(actual) {
-			return domain.ErrorCode(domain.SourceChanged)
+		if err := expected.CheckResume(actual); err != nil {
+			return err
 		}
 		// A parallel request may already have been in flight when the first
 		// response established its validator. Check it before accepting bytes.
