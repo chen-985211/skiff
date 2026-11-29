@@ -38,7 +38,8 @@ func downloadServiceWithClient(t *testing.T) (*application.Service, *aria2.Clien
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		// Allow the same graceful shutdown window as the desktop application.
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
 		if err := proc.Close(ctx); err != nil {
 			t.Error(err)
