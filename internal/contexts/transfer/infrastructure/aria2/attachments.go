@@ -19,13 +19,23 @@ import (
 )
 
 // ReadAttachments uses the configured HTTP transport without contacting aria2.
-// It fetches only the page, leaving individual files for the user's selection.
+// It reads the page and its GitHub release asset list when present. Individual
+// files are requested only after the user selects them.
 func ReadAttachments(ctx context.Context, source string, network application.NetworkSettings) ([]application.Attachment, error) {
 	doc, page, err := readHTML(ctx, source, network)
 	if err != nil {
 		return nil, err
 	}
-	return pageAttachments(doc, page), nil
+	release := githubReleaseFor(page)
+	if release != nil {
+		if list := release.assetList(doc, page); list != nil {
+			doc, page, err = readHTML(ctx, list.String(), network)
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+	return pageAttachments(doc, page, release), nil
 }
 func readHTML(ctx context.Context, source string, network application.NetworkSettings) (*html.Node, *url.URL, error) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
@@ -93,7 +103,7 @@ func pageBase(doc *html.Node, page *url.URL) *url.URL {
 	}
 	return base
 }
-func pageAttachments(doc *html.Node, page *url.URL) []application.Attachment {
+func pageAttachments(doc *html.Node, page *url.URL, release *githubRelease) []application.Attachment {
 	base := pageBase(doc, page)
 	var files []application.Attachment
 	indexes := make(map[string]int)
@@ -103,10 +113,10 @@ func pageAttachments(doc *html.Node, page *url.URL) []application.Attachment {
 		}
 		href, _ := attribute(n, "href")
 		u := resolveAttachmentURL(base, href)
-		if u == nil {
+		if u == nil || (release != nil && !release.isAsset(u)) {
 			continue
 		}
-		filename, kind := attachmentName(n, u)
+		filename, kind := attachmentName(n, u, release != nil)
 		if filename == "" {
 			continue
 		}
@@ -153,7 +163,7 @@ func anchorTitle(n *html.Node) string {
 	return strings.Join(strings.Fields(b.String()), " ")
 }
 
-func attachmentName(n *html.Node, u *url.URL) (string, string) {
+func attachmentName(n *html.Node, u *url.URL, knownFile bool) (string, string) {
 	suggested, download := attribute(n, "download")
 	name := path.Base(u.Path)
 	if suggested != "" {
@@ -168,7 +178,7 @@ func attachmentName(n *html.Node, u *url.URL) (string, string) {
 	if media == "text/html" || media == "application/xhtml+xml" {
 		media = ""
 	}
-	if !download && media == "" {
+	if !knownFile && !download && media == "" {
 		if strings.HasSuffix(u.Path, "/") {
 			return "", ""
 		}
