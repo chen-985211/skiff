@@ -135,7 +135,12 @@ func TestRenderLocalizedWorkspaceLabels(t *testing.T) {
 					v.Snapshot.Tasks = append(v.Snapshot.Tasks, application.TaskDTO{ID: name, Name: name, Status: "active", CanPause: true, Total: 100, Completed: 25, Connections: 2, ConnectionLimit: 4, URL: "https://example.org/asset", Path: "/sample/" + name})
 				}
 				scene := interactionScene(v, size[0], size[1])
+				scene.SetLocale(i18n.Source)
+				before := sourceBounds(t, scene, ui.RoleButton, i18n.Text(i18n.Source, "workspace.all"))
 				scene.SetLocale(locale)
+				if after := sourceBounds(t, scene, ui.RoleButton, tr("workspace.all")); after != before {
+					t.Errorf("%s moved sidebar with three-digit counts: %v -> %v", locale, before, after)
+				}
 				counter, _ := ui.ShapeText("123", ui.Font{Lang: locale, Size: 11, Features: "tnum"}, 0).Size()
 				for _, key := range []string{"workspace.all", "workspace.active", "task.paused", "task.complete", "task.failed"} {
 					extra := float32(22 + 17 + 9)

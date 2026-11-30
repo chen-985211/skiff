@@ -33,7 +33,8 @@ func cardPill(c *ui.Context, pill ui.Element, icon, text, alternate, status stri
 			tr(c, "common.pause"), tr(c, "common.resume"), tr(c, "task.details")))
 	}
 	width := max(80, caption+2*inset+glyph+gap)
-	pill.Basis(width).MinWidth(0).Shrink(1).Height(32).PaddingX(inset).Radius(cornerField).Center().Children(func() {
+	// Two lines of 11 pt text can occupy 34 pt with CJK fallback fonts.
+	pill.Basis(width).MinWidth(0).Shrink(1).Height(34).PaddingX(inset).Radius(cornerField).Center().Children(func() {
 		// The outgoing translation can still be fading after the new one fits.
 		ui.Row(c).FillWidth().ClipX().Justify(ui.Center).AlignItems(ui.Center).Gap(gap).Children(func() {
 			ui.Icon(c, icons[icon]).Shrink(0).TextColor(ink).FontSize(glyph).ContentTransition(change)

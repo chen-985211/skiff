@@ -101,6 +101,8 @@ type View struct {
 	queueError, directoryError, openDirectoryError error
 	detailID                                       string
 	taskRows                                       ui.ListState
+	sidebarFont                                    string
+	sidebarLabelWidth                              float32
 	gridColumns, detailColumn                      int
 	detailTop                                      float32
 }

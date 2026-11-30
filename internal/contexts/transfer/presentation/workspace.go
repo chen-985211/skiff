@@ -6,6 +6,7 @@ import (
 	"strconv"
 
 	"github.com/egoist/mygo/ui"
+	"skiff/internal/contexts/transfer/presentation/i18n"
 )
 
 type category struct{ id, title, icon, empty string }
@@ -58,12 +59,21 @@ const (
 )
 
 func (v *View) sidebarWidth(c *ui.Context) float32 {
-	var label float32
-	for _, cat := range categories {
-		label = max(label, widestCaption(c, 13, 570, tr(c, cat.title)))
+	// The workspace stays in place when its language changes. Measure each
+	// translation with its own fallback font once per theme font.
+	if v.sidebarLabelWidth == 0 || v.sidebarFont != c.Theme().Font {
+		var widest float32
+		for _, locale := range i18n.Languages() {
+			for _, cat := range categories {
+				label, _ := c.MeasureText(0, ui.Span{Text: i18n.Text(locale, cat.title), Lang: locale, Size: 13, Weight: 570})
+				widest = max(widest, label)
+			}
+		}
+		v.sidebarLabelWidth = float32(math.Ceil(float64(widest)))
+		v.sidebarFont = c.Theme().Font
 	}
-	counter, _ := c.MeasureText(0, ui.Span{Text: strconv.Itoa(len(v.Snapshot.Tasks)), Size: 11, Features: "tnum"})
-	return max(sidebarMinWidth, 2*(sidebarInset+categoryInset+categoryGap)+categoryGlyph+label+float32(math.Ceil(float64(counter))))
+	counter, _ := c.MeasureText(0, ui.Span{Text: strconv.Itoa(len(v.Snapshot.Tasks)), Lang: i18n.Source, Size: 11, Features: "tnum"})
+	return max(sidebarMinWidth, 2*(sidebarInset+categoryInset+categoryGap)+categoryGlyph+v.sidebarLabelWidth+float32(math.Ceil(float64(counter))))
 }
 
 func (v *View) sidebar(c *ui.Context, p palette, width float32) {
