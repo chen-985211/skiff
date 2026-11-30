@@ -102,7 +102,8 @@ type View struct {
 	detailID                                       string
 	taskRows                                       ui.ListState
 	sidebarFont                                    string
-	sidebarLabelWidth                              float32
+	sidebarDigits                                  int
+	sidebarMeasuredWidth                           float32
 	gridColumns, detailColumn                      int
 	detailTop                                      float32
 }

@@ -41,7 +41,7 @@ func (v *View) selectCategory(id string) {
 
 const (
 	sidebarMinWidth = 174
-	sidebarInset    = 12
+	sidebarInset    = 8
 	categoryInset   = 11
 	categoryGap     = 9
 	categoryGlyph   = 17
@@ -59,21 +59,25 @@ const (
 )
 
 func (v *View) sidebarWidth(c *ui.Context) float32 {
-	// The workspace stays in place when its language changes. Measure each
-	// translation with its own fallback font once per theme font.
-	if v.sidebarLabelWidth == 0 || v.sidebarFont != c.Theme().Font {
-		var widest float32
-		for _, locale := range i18n.Languages() {
-			for _, cat := range categories {
-				label, _ := c.MeasureText(0, ui.Span{Text: i18n.Text(locale, cat.title), Lang: locale, Size: 13, Weight: 570})
-				widest = max(widest, label)
-			}
-		}
-		v.sidebarLabelWidth = float32(math.Ceil(float64(widest)))
-		v.sidebarFont = c.Theme().Font
+	count := strconv.Itoa(len(v.Snapshot.Tasks))
+	family := c.Theme().Font
+	if v.sidebarFont == family && v.sidebarDigits == len(count) {
+		return v.sidebarMeasuredWidth
 	}
-	counter, _ := c.MeasureText(0, ui.Span{Text: strconv.Itoa(len(v.Snapshot.Tasks)), Lang: i18n.Source, Size: 11, Features: "tnum"})
-	return max(sidebarMinWidth, 2*(sidebarInset+categoryInset+categoryGap)+categoryGlyph+v.sidebarLabelWidth+float32(math.Ceil(float64(counter))))
+	// Measure the label and its tabular digits together for each locale.
+	// Reserving the widest pair keeps the workspace still on language changes.
+	var widest float32
+	for _, locale := range i18n.Languages() {
+		counter, _ := ui.ShapeText(count, ui.Font{Family: family, Lang: locale, Size: 11, Features: "tnum"}, 0).Size()
+		font := ui.Font{Family: family, Lang: locale, Size: 13, Weight: 570}
+		for _, cat := range categories {
+			label, _ := ui.ShapeText(i18n.Text(locale, cat.title), font, 0).Size()
+			widest = max(widest, label+counter)
+		}
+	}
+	v.sidebarFont, v.sidebarDigits = family, len(count)
+	v.sidebarMeasuredWidth = max(sidebarMinWidth, 2*(sidebarInset+categoryInset+categoryGap)+categoryGlyph+float32(math.Ceil(float64(widest))))
+	return v.sidebarMeasuredWidth
 }
 
 func (v *View) sidebar(c *ui.Context, p palette, width float32) {
@@ -94,7 +98,7 @@ func (v *View) sidebar(c *ui.Context, p palette, width float32) {
 		}
 		y := rail.AnimateTo("selection-y", selectedY, selectionSpring)
 		h := rail.AnimateTo("selection-height", selectedH, selectionSpring)
-		highlight := ui.Box(c.Key("selection")).Absolute().Left(12).Right(12).Top(0).Height(h).Translate(0, y).IgnoreInput(true).AccessHidden(true)
+		highlight := ui.Box(c.Key("selection")).Absolute().Left(sidebarInset).Right(sidebarInset).Top(0).Height(h).Translate(0, y).IgnoreInput(true).AccessHidden(true)
 		surface(c, highlight, p, cornerRow, selectionFrost)
 		ui.Box(c).FillWidth().Height(max(20, c.TitleBar().Bottom)).DragWindow()
 		ui.Row(c).Height(workspaceHeader).PaddingX(8).AlignItems(ui.Center).Gap(10).DragWindow().Children(func() {
