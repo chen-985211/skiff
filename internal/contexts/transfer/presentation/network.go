@@ -20,11 +20,15 @@ func normalizedNetwork(n application.NetworkSettings) application.NetworkSetting
 	}
 	return n
 }
+func proxyLabelWidth(c *ui.Context) float32 {
+	return formLabelWidth(c, tr(c, "network.address"), tr(c, "network.auth"), tr(c, "network.bypass"), "DNS")
+}
+
 func (v *View) networkDialog(c *ui.Context, p palette, stage ui.Element) {
 	preferenceSheet(c, p, stage, "network", tr(c, "network.proxyDNS"), "network", &v.networkOpen, func() {
 		v.proxyOptions(c, p, &v.networkDraft, false, preferenceWidth-2*(preferenceInset+preferenceBorder))
 		ui.Box(c).Role(ui.RoleSeparator).FillWidth().Height(1).Background(p.border.Alpha(.55))
-		formRow(c, p, "DNS", func() {
+		formRow(c, p, proxyLabelWidth(c), "DNS", func() {
 			label := tr(c, "common.auto")
 			if v.networkDraft.DNS == "system" {
 				label = tr(c, "network.systemDNS")
@@ -85,17 +89,18 @@ func (v *View) proxyOptions(c *ui.Context, p palette, n *application.NetworkSett
 		if manual || visible > 0 {
 			details.Children(func() {
 				ui.Column(c).Absolute().Top(7).Left(0).Right(0).Gap(7).Children(func() {
-					formRow(c, p, tr(c, "network.address"), func() {
+					labelWidth := proxyLabelWidth(c)
+					formRow(c, p, labelWidth, tr(c, "network.address"), func() {
 						if rowInput(c, p, tr(c, "network.proxyURL"), "http://proxy:8080", &n.Proxy, false).Changed() {
 							v.networkErr = nil
 							v.FormError = nil
 						}
 					})
-					formRow(c, p, tr(c, "network.auth"), func() {
+					formRow(c, p, labelWidth, tr(c, "network.auth"), func() {
 						rowInput(c, p, tr(c, "network.user"), tr(c, "common.username"), &n.User, false)
 						rowInput(c, p, tr(c, "network.password"), tr(c, "common.password"), &n.Password, true)
 					})
-					formRow(c, p, tr(c, "network.bypass"), func() { rowInput(c, p, tr(c, "network.bypass"), tr(c, "network.bypassHint"), &n.Bypass, false) })
+					formRow(c, p, labelWidth, tr(c, "network.bypass"), func() { rowInput(c, p, tr(c, "network.bypass"), tr(c, "network.bypassHint"), &n.Bypass, false) })
 				})
 			})
 		}

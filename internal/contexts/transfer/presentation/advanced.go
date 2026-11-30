@@ -22,32 +22,53 @@ const (
 	optionGutter     = 8 // the scroll thumb lives in the sheet margin
 )
 
-func (v *View) optionToolbar(c *ui.Context, p palette, width, ink float32) {
-	optionTabBar(c, p, tr(c, "download.advancedTitle"), &v.optionTab, optionTabs[:], width).
+func (v *View) optionToolbar(c *ui.Context, p palette, available, ink float32) {
+	optionTabBar(c, p, tr(c, "download.advancedTitle"), &v.optionTab, optionTabs[:], 264, available).
 		Opacity(editorOpacity(ink)).IgnoreInput(!v.advanced).AccessHidden(!v.advanced).Disabled(v.Busy)
 }
 
-func optionTabBar(c *ui.Context, p palette, label string, selected *int, choices []optionTabItem, width float32) ui.Element {
-	const inset = 3
-	cell := (width - 2*inset) / float32(len(choices))
+func optionTabBar(c *ui.Context, p palette, label string, selected *int, choices []optionTabItem, preferred, available float32) ui.Element {
+	const inset, glyph, gap = 3, 15, 5
+	cells := make([]float32, len(choices))
+	var widest, sum float32
+	for i, option := range choices {
+		cells[i] = widestCaption(c, 12, 600, tr(c, option.caption)) + glyph + gap + 8
+		widest = max(widest, cells[i])
+		sum += cells[i]
+	}
+	width := min(available, max(preferred, sum+2*inset))
+	inner := width - 2*inset
+	equal := inner / float32(len(choices))
+	var selectedX float32
+	for i := range cells {
+		if widest <= equal {
+			cells[i] = equal
+		} else {
+			cells[i] *= inner / sum
+		}
+		if i < *selected {
+			selectedX += cells[i]
+		}
+	}
 	tabs := ui.TabsBase(c, selected, len(choices))
 	rail := tabs.List.Label(label).Width(width).Height(formHeaderHeight).Padding(inset).
 		Radius(cornerCompact).Background(p.haze.Alpha(.25))
-	x := rail.AnimateTo("active-tab", float32(*selected)*cell, selectionSpring)
+	x := rail.AnimateTo("active-tab", selectedX, selectionSpring)
+	selectedWidth := rail.AnimateTo("active-width", cells[*selected], selectionSpring)
 	rail.Draw(func(painter *ui.Painter, r ui.Rect) {
-		painter.Fill(ui.Rect{X: r.X + inset + x, Y: r.Y + inset, W: cell, H: r.H - 2*inset}, p.panel, cornerSmall)
+		painter.Fill(ui.Rect{X: r.X + inset + x, Y: r.Y + inset, W: selectedWidth, H: r.H - 2*inset}, p.panel, cornerSmall)
 	})
 	rail.Children(func() {
 		for i, option := range choices {
-			tab := tabs.Tab(i).ZIndex(1).Transition(controlMotion).Label(tr(c, option.name)).Tooltip(tr(c, option.name)).Width(cell).FillHeight().
-				Center().Gap(5).Radius(cornerSmall).FocusRing(true).FocusRingOffset(-2)
+			tab := tabs.Tab(i).ZIndex(1).Transition(controlMotion).Label(tr(c, option.name)).Tooltip(tr(c, option.name)).Width(cells[i]).FillHeight().
+				Center().Gap(gap).Radius(cornerSmall).FocusRing(true).FocusRingOffset(-2)
 			tint := tab.AnimateTo("selection-ink", amount(i == *selected), colorFade)
 			color := p.muted.Mix(p.active, tint)
 			if tab.Hovered() {
 				color = c.Theme().Text
 			}
 			tab.Children(func() {
-				ui.Icon(c, icons[option.icon]).FontSize(15).TextColor(color).AccessHidden(true)
+				ui.Icon(c, icons[option.icon]).FontSize(glyph).TextColor(color).AccessHidden(true)
 				ui.Text(c, tr(c, option.caption)).SingleLine().FontSize(12).FontWeight(600).TextColor(color)
 			})
 		}
@@ -84,9 +105,13 @@ func (v *View) advancedOptions(c *ui.Context, p palette, width, height, reveal f
 	})
 }
 
-func formRow(c *ui.Context, p palette, label string, control func()) {
+func formLabelWidth(c *ui.Context, captions ...string) float32 {
+	return max(optionLabelWidth, widestCaption(c, 12, 560, captions...))
+}
+
+func formRow(c *ui.Context, p palette, width float32, label string, control func()) {
 	ui.Row(c.Key(label)).FillWidth().Height(32).Shrink(0).Gap(optionGap).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, label).Width(optionLabelWidth).FontSize(12).FontWeight(560).TextColor(p.muted).SingleLine()
+		ui.Text(c, label).Width(width).Shrink(0).FontSize(12).FontWeight(560).TextColor(p.muted).SingleLine()
 		control()
 	})
 }
@@ -101,17 +126,19 @@ func rowInput(c *ui.Context, p palette, label, placeholder string, value *string
 	return field
 }
 func (v *View) fileOptions(c *ui.Context, p palette) {
-	formRow(c, p, tr(c, "download.fileName"), func() {
+	name, connections, mirrors := tr(c, "download.fileName"), tr(c, "download.connectionLimit"), tr(c, "download.mirrors")
+	width := formLabelWidth(c, name, connections, mirrors)
+	formRow(c, p, width, name, func() {
 		rowInput(c, p, tr(c, "download.saveSingleAs"), tr(c, "download.originalFileName"), &v.outputName, false)
 	})
-	formRow(c, p, tr(c, "download.connectionLimit"), func() {
+	formRow(c, p, width, connections, func() {
 		f := rowInput(c, p, tr(c, "download.singleConnectionLimit"), tr(c, "common.auto"), &v.connectionLimit, false).Description(tr(c, "download.autoOrConnectionLimit"))
 		if f.Changed() {
 			v.FormError = nil
 		}
 	})
 	ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(optionGap).Children(func() {
-		ui.Text(c, tr(c, "download.mirrors")).Width(optionLabelWidth).Padding(8, 0, 0).FontSize(12).FontWeight(560).TextColor(p.muted)
+		ui.Text(c, mirrors).Width(width).Shrink(0).Padding(8, 0, 0).FontSize(12).FontWeight(560).TextColor(p.muted)
 		field := ui.TextAreaBase(c, &v.mirrorText).Transition(controlMotion).Grow(1).MinWidth(0).Lines(4, 4).Padding(8, 9).FontSize(13).FixedLineHeight(18).Radius(cornerSmall).Border(1, p.border).Background(p.panel.Alpha(.42)).FocusRing(true).Label(tr(c, "download.mirrorURLs")).Placeholder(tr(c, "download.mirrorPerLine"))
 		if field.Focused() {
 			field.Border(1, p.active)

@@ -71,7 +71,7 @@ func (v *View) headerOptions(c *ui.Context, p palette) {
 		for i := range v.fields {
 			h := &v.fields[i]
 			if i < 4 {
-				formRow(c, p, h.Name, func() { rowInput(c, p, h.Name, "", &h.Value, i < 2) })
+				formRow(c, p, optionLabelWidth, h.Name, func() { rowInput(c, p, h.Name, "", &h.Value, i < 2) })
 				continue
 			}
 			ui.Row(c.Key("custom-" + strconv.Itoa(i))).Transition(pageFade).FillWidth().Height(32).Shrink(0).Gap(optionGap).AlignItems(ui.Center).Children(func() {

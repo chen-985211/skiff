@@ -12,7 +12,7 @@
 | 格式化 | `gofmt -w cmd internal tests` |
 | unit + 架构契约 | `go test ./...` |
 | Go 文件 800 行上限 | `go test -count=1 ./tests/contract -run '^TestGoFileLineLimit$'` |
-| 国际化契约 | `make check-i18n` |
+| 国际化词库与多语言文字布局 | `make check-i18n` |
 | 日志与错误契约 | `make check-diagnostics` |
 | 本地 UI 门禁（设计规则与界面回归） | `make check-ui` |
 | 目标 Red/Green | `go test ./tests/unit/transfer -run TestName -v` |
@@ -29,6 +29,8 @@
 像素回归使用 `TestRender` 前缀。`make check` 用常规构建运行这组用例，用竞态检测运行其余单元、契约和集成用例。单独复现某个测试时可加 `-count=1` 强制重新执行。
 
 真实下载测试只访问本机 HTTP 服务；不需要密钥或账户。若找不到 aria2，integration 应失败并解释依赖，不能静默跳过。基础版仅宣告当前实测的 macOS arm64，其他平台需原生验证。
+
+排查翻译溢出时可运行 `go test -count=1 ./tests/unit/transfer -run '^TestRenderLocalized'`。排版断言报告语言、窗口尺寸、控件文案和所需空间。任务卡片覆盖常态、悬停和键盘聚焦，另用 2 倍渲染图检查切换语言的过渡帧和稳定后的完整文字。设置与表单通过实际导航打开。[国际化布局约定](../engineering/i18n.md)
 
 ## 浏览器扩展验收
 

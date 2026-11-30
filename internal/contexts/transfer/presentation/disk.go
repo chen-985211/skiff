@@ -29,13 +29,15 @@ func optionalNumber(value string) (int, error) {
 }
 func (v *View) diskDialog(c *ui.Context, p palette, stage ui.Element) {
 	preferenceSheet(c, p, stage, "disk", tr(c, "disk.title"), "tray", &v.diskOpen, func() {
-		if preferenceNumber(c, p, tr(c, "disk.cache"), "MiB", tr(c, "common.auto"), tr(c, "disk.cacheHint"), &v.cacheText).Changed() {
+		cache, segment, allocation := tr(c, "disk.cache"), tr(c, "disk.minimumSegment"), tr(c, "disk.allocation")
+		width := formLabelWidth(c, cache, segment, allocation)
+		if preferenceNumber(c, p, width, cache, "MiB", tr(c, "common.auto"), tr(c, "disk.cacheHint"), &v.cacheText).Changed() {
 			v.diskErr = nil
 		}
-		if preferenceNumber(c, p, tr(c, "disk.minimumSegment"), "MiB", tr(c, "common.auto"), tr(c, "disk.newDownloads"), &v.splitText).Changed() {
+		if preferenceNumber(c, p, width, segment, "MiB", tr(c, "common.auto"), tr(c, "disk.newDownloads"), &v.splitText).Changed() {
 			v.diskErr = nil
 		}
-		formRow(c, p, tr(c, "disk.allocation"), func() {
+		formRow(c, p, width, allocation, func() {
 			label := map[string]string{"": tr(c, "common.auto"), "prealloc": tr(c, "disk.preallocate"), "none": tr(c, "disk.off")}[v.allocation]
 			dropdown(c.Key("allocation"), p, trf(c, "disk.currentAllocation", i18n.Args{"mode": label}), label, v.Busy, func(m *ui.Menu) {
 				for _, item := range [][2]string{{tr(c, "common.auto"), ""}, {tr(c, "disk.preallocate"), "prealloc"}, {tr(c, "disk.off"), "none"}} {

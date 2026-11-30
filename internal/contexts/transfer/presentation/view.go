@@ -162,8 +162,9 @@ func (v *View) Render(c *ui.Context) {
 		v.light.moving = false
 	}
 	var search, composeButton ui.Element
+	railWidth := v.sidebarWidth(c)
 	stage.Children(func() {
-		v.sidebar(c, p)
+		v.sidebar(c, p, railWidth)
 		main := ui.Column(c).Grow(1).FillHeight().MinWidth(0).Padding(0, workspaceInset)
 		main.Children(func() {
 			ui.Box(c).Height(max(20, c.TitleBar().Bottom)).FillWidth().DragWindow()
@@ -171,7 +172,7 @@ func (v *View) Render(c *ui.Context) {
 				v.settingsPage(c, p)
 			} else {
 				ui.Column(c.Key("category-" + v.Filter)).Grow(1).MinHeight(0).Transition(pageFade).Children(func() {
-					v.queue(c, p)
+					v.queue(c, p, railWidth)
 				})
 				search, composeButton = v.dock(c, p)
 			}
@@ -187,7 +188,7 @@ func (v *View) Render(c *ui.Context) {
 		anchor := composeButton.Bounds()
 		composeButton.Opacity(0)
 		search.Opacity(max(0, 1-reveal/.35))
-		v.newDialog(c, p, anchor, reveal)
+		v.newDialog(c, p, anchor, reveal, railWidth)
 	}
 	v.renderBTNetwork(c, p, stage)
 	v.renderBTDetails(c, p, stage)

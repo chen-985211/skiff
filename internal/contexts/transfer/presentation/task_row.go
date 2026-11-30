@@ -19,15 +19,25 @@ const (
 )
 
 // The footer keeps the same geometry when an action becomes a status.
-func cardPill(c *ui.Context, pill ui.Element, icon, text, status string, change ui.ContentTransition) {
+func cardPill(c *ui.Context, pill ui.Element, icon, text, alternate, status string, change ui.ContentTransition) {
+	const inset, glyph, gap = 6, 14, 4
+	const size, weight = 11, 550
 	ink := c.Theme().Text
 	if status == "error" {
 		ink = c.Theme().Danger
 	}
-	pill.WidthPercent(25).MinWidth(80).MaxWidth(104).Height(32).Radius(cornerField).Center().Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Gap(4).Children(func() {
-			ui.Icon(c, icons[icon]).TextColor(ink).FontSize(14).ContentTransition(change)
-			ui.Text(c, text).FontSize(11).FontWeight(550).ContentTransition(change)
+	caption := widestCaption(c, size, weight, text, alternate)
+	if status != "" {
+		// Keep the adjacent actions aligned when a transfer pauses or completes.
+		caption = max(caption, widestCaption(c, size, weight, tr(c, "task.downloading"), tr(c, "task.paused"), tr(c, "task.complete"),
+			tr(c, "common.pause"), tr(c, "common.resume"), tr(c, "task.details")))
+	}
+	width := max(80, caption+2*inset+glyph+gap)
+	pill.Basis(width).MinWidth(0).Shrink(1).Height(32).PaddingX(inset).Radius(cornerField).Center().Children(func() {
+		// The outgoing translation can still be fading after the new one fits.
+		ui.Row(c).FillWidth().ClipX().Justify(ui.Center).AlignItems(ui.Center).Gap(gap).Children(func() {
+			ui.Icon(c, icons[icon]).Shrink(0).TextColor(ink).FontSize(glyph).ContentTransition(change)
+			ui.Text(c, text).Shrink(1).MinWidth(0).TextAlign(ui.Center).FontSize(size).FontWeight(weight).ContentTransition(change)
 		})
 	})
 }
@@ -45,13 +55,16 @@ func cardAction(c *ui.Context, icon, text, label, status string, change ui.Conte
 	if b.Pressed() {
 		b.Background(c.Theme().SurfacePressed)
 	}
+	alternate := text
 	if status != "" {
-		b.Description(statusText(c, status))
+		alternate = statusText(c, status)
+		b.Description(alternate)
 		if !b.Hovered() && !b.Focused() {
-			text, icon = statusText(c, status), stateSymbol(status)
+			text, alternate = alternate, text
+			icon = stateSymbol(status)
 		}
 	}
-	cardPill(c, b, icon, text, status, change)
+	cardPill(c, b, icon, text, alternate, status, change)
 	return b.Clicked()
 }
 
@@ -88,7 +101,7 @@ func (v *View) rowActions(c *ui.Context, t application.TaskDTO, displayStatus st
 		if cmd == "" && !t.NeedsFTPLogin && t.VideoRecovery.Page == "" && v.detailID == t.ID {
 			state := statusText(c, displayStatus)
 			badge := ui.Box(c.Key("task-status")).Role(ui.RoleStatus).Label(state).Background(c.Theme().Surface.Alpha(.38))
-			cardPill(c, badge, stateSymbol(displayStatus), state, displayStatus, change)
+			cardPill(c, badge, stateSymbol(displayStatus), state, state, displayStatus, change)
 		} else if cardAction(c, icon, text, label, displayStatus, change) {
 			if t.VideoRecovery.Page != "" {
 				v.reopenVideo(t)
@@ -338,22 +351,23 @@ func (v *View) taskDetail(c *ui.Context, p palette, t application.TaskDTO, colum
 			})
 			ui.Column(c).Grow(1).MinHeight(0).Gap(16).Children(func() {
 				ui.Column(c).Gap(6).Children(func() {
+					labelWidth := max(fileIconSize, widestCaption(c, 12, 400, tr(c, "task.source"), tr(c, "task.location"), tr(c, "common.connection")))
 					source := t.URL
 					if t.MirrorSource != "" {
 						source = t.MirrorSource
 					}
-					detailField(c, p, tr(c, "task.source"), source)
+					detailField(c, p, labelWidth, tr(c, "task.source"), source)
 					target := t.Path
 					if target == "" {
 						target = t.Directory
 					}
-					detailField(c, p, tr(c, "task.location"), target)
+					detailField(c, p, labelWidth, tr(c, "task.location"), target)
 					if t.TorrentHash != "" {
 						if secondaryAction(c, tr(c, "bt.details")).Clicked() {
 							v.showBTDetails(t.ID)
 						}
 					} else if t.Status == "active" && t.ConnectionLimit > 0 {
-						detailField(c, p, tr(c, "common.connection"), fmt.Sprintf("%d / %d", t.Connections, t.ConnectionLimit))
+						detailField(c, p, labelWidth, tr(c, "common.connection"), fmt.Sprintf("%d / %d", t.Connections, t.ConnectionLimit))
 					}
 				})
 				v.taskProgress(c, p, t, color, progress)
@@ -363,9 +377,9 @@ func (v *View) taskDetail(c *ui.Context, p palette, t application.TaskDTO, colum
 	})
 }
 
-func detailField(c *ui.Context, p palette, label, value string) {
+func detailField(c *ui.Context, p palette, width float32, label, value string) {
 	ui.Row(c.Key(label)).Transition(pageFade).AlignItems(ui.Center).Gap(fileColumnGap).Children(func() {
-		ui.Text(c, label).Width(fileIconSize).FontSize(12).TextColor(p.muted)
+		ui.Text(c, label).Width(width).Shrink(0).SingleLine().FontSize(12).TextColor(p.muted)
 		ui.Text(c, value).ContentTransition(textChange).FontSize(12).Grow(1).MinWidth(0).SingleLine().Selectable().Tooltip(value)
 	})
 }

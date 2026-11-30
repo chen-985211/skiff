@@ -11,9 +11,9 @@ import (
 	"skiff/internal/contexts/transfer/presentation/i18n"
 )
 
-func (v *View) queue(c *ui.Context, p palette) {
+func (v *View) queue(c *ui.Context, p palette, railWidth float32) {
 	width, _ := c.Size()
-	available := max(float32(0), width-sidebarWidth-2*workspaceInset)
+	available := max(float32(0), width-railWidth-2*workspaceInset)
 	columns := max(1, int((available+cardGap)/(cardWidth+cardGap)))
 	gridWidth := min(available, float32(columns*(cardWidth+cardGap)-cardGap))
 	if v.detailID != "" {

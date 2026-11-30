@@ -106,12 +106,17 @@ const (
 	primaryActionFontWeight = 600
 )
 
-func primaryActionWidth(c *ui.Context, minimum float32, captions ...string) float32 {
+func widestCaption(c *ui.Context, size float32, weight int, captions ...string) float32 {
+	var width float32
 	for _, caption := range captions {
-		textWidth, _ := c.MeasureText(0, ui.Span{Text: caption, Size: primaryActionFontSize, Weight: primaryActionFontWeight})
-		minimum = max(minimum, float32(math.Ceil(float64(textWidth)))+2*primaryActionInset+primaryActionGap+primaryActionIconSize)
+		w, _ := c.MeasureText(0, ui.Span{Text: caption, Size: size, Weight: weight})
+		width = max(width, w)
 	}
-	return minimum
+	return float32(math.Ceil(float64(width)))
+}
+
+func primaryActionWidth(c *ui.Context, minimum float32, captions ...string) float32 {
+	return max(minimum, widestCaption(c, primaryActionFontSize, primaryActionFontWeight, captions...)+2*primaryActionInset+primaryActionGap+primaryActionIconSize)
 }
 
 func primaryAction(c *ui.Context, title, icon string, disabled bool) ui.Element {

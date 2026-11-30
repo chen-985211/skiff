@@ -33,9 +33,9 @@ const (
 	formGlyphTextGap = formTextInset - formGlyphInset - formGlyphSize
 )
 
-func (v *View) newDialog(c *ui.Context, p palette, anchor ui.Rect, reveal float32) {
+func (v *View) newDialog(c *ui.Context, p palette, anchor ui.Rect, reveal, railWidth float32) {
 	windowW, windowH := c.Size()
-	const left = sidebarWidth + workspaceInset
+	left := railWidth + workspaceInset
 	width := min(float32(dockWidth), windowW-left-workspaceInset)
 	if anchor.W == 0 {
 		// A menu or keyboard shortcut can open the form from Settings, without a dock.
@@ -148,10 +148,8 @@ func (v *View) newDialog(c *ui.Context, p palette, anchor ui.Rect, reveal float3
 }
 
 func (v *View) composeTools(c *ui.Context, p palette, width, ink, btInk float32, disabled bool) ui.Element {
-	actionWidth := float32(64)
-	if c.Locale() == "en" {
-		actionWidth = 88
-	}
+	actionWidth := max(64, widestCaption(c, 12, 550, tr(c, "download.advancedShort"), tr(c, "common.back"))+15+6+8)
+	toolWidth := max(composeToolWidth, actionWidth)
 	const gap = 12
 	header := ui.Row(c.Key("compose-tools")).FillWidth().Height(formHeaderHeight).AlignItems(ui.Center).Gap(gap)
 	var toggle ui.Element
@@ -162,7 +160,7 @@ func (v *View) composeTools(c *ui.Context, p palette, width, ink, btInk float32,
 				v.sourceTabs(c, p, ink)
 			}
 			if v.advanced || ink > 0 {
-				v.optionToolbar(c, p, min(264, width-composeToolWidth-gap), ink)
+				v.optionToolbar(c, p, width-toolWidth-gap, ink)
 			}
 			count := 0
 			for line := range strings.Lines(v.URLs) {
@@ -175,7 +173,7 @@ func (v *View) composeTools(c *ui.Context, p palette, width, ink, btInk float32,
 					Opacity(editorOpacity(1-ink) * editorOpacity(1-btInk)).AccessHidden(v.advanced || v.bt.tab == 1).IgnoreInput(true).FontSize(11).TextColor(p.muted).ContentTransition(numberChange)
 			}
 		})
-		tools := ui.Box(c.Key("source-tools")).Width(composeToolWidth).FillHeight()
+		tools := ui.Box(c.Key("source-tools")).Width(toolWidth).FillHeight()
 		tools.Children(func() {
 			link := ui.Box(c.Key("link-tools")).Absolute().Right(0).Top(0).Bottom(0).
 				Opacity(editorOpacity(1 - btInk)).IgnoreInput(v.bt.tab == 1).AccessHidden(v.bt.tab == 1)

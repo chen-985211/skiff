@@ -23,6 +23,7 @@ format-check:
 
 check-i18n:
 	go test -count=1 ./tests/contract -run '^TestI18n'
+	go test -count=1 ./tests/unit/transfer -run '^TestRenderLocalized'
 
 check-diagnostics:
 	go test -count=1 ./tests/contract -run '^TestDiagnosticsPolicy'

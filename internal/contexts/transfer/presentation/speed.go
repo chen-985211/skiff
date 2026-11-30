@@ -109,7 +109,8 @@ func (v *View) saveRate(id string, rate int64) {
 }
 func (v *View) rateDialog(c *ui.Context, p palette, stage ui.Element) {
 	preferenceSheet(c, p, stage, "rate", tr(c, rateScope(v.rateID)), "clock", &v.rateOpen, func() {
-		if preferenceNumber(c, p, tr(c, "limit.download"), "KiB/s", "0", tr(c, "limit.zeroHint"), &v.rateText).Changed() {
+		label := tr(c, "limit.download")
+		if preferenceNumber(c, p, formLabelWidth(c, label), label, "KiB/s", "0", tr(c, "limit.zeroHint"), &v.rateText).Changed() {
 			v.rateErr = nil
 		}
 		inlineError(c, v.rateErr)

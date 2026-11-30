@@ -73,7 +73,7 @@ func (v *View) renderBTNetwork(c *ui.Context, p palette, stage ui.Element) {
 	b := &v.btNetwork
 	preferenceSheet(c, p, stage, "bt-network", tr(c, "bt.network"), "network", &b.open, func() {
 		const width = preferenceWidth - 2*(preferenceInset+preferenceBorder)
-		optionTabBar(c, p, tr(c, "bt.settingsTabs"), &b.tab, btNetworkTabs[:], width).Disabled(v.Busy)
+		optionTabBar(c, p, tr(c, "bt.settingsTabs"), &b.tab, btNetworkTabs[:], width, width).Disabled(v.Busy)
 		// Size the stable page for the address editor and three complete status rows.
 		const pageHeight = 18 + 68 + 2*10 + 3*btSubscriptionRowHeight
 		pages := ui.Box(c.Key("bt-network-pages")).FillWidth().Height(pageHeight)
@@ -113,15 +113,17 @@ func (v *View) renderBTNetwork(c *ui.Context, p palette, stage ui.Element) {
 }
 
 func (b *btNetworkPanel) connections(c *ui.Context, p palette) {
-	formRow(c, p, tr(c, "bt.discovery"), func() {
+	discovery, port, peers := tr(c, "bt.discovery"), tr(c, "bt.listenPort"), tr(c, "bt.peerLimit")
+	width := formLabelWidth(c, discovery, port, peers)
+	formRow(c, p, width, discovery, func() {
 		dht := !b.draft.DisableDHT
 		if ui.Checkbox(c, &dht, tr(c, "bt.dht")).Transition(controlMotion).Changed() {
 			b.draft.DisableDHT = !dht
 		}
 		ui.Checkbox(c, &b.draft.LocalDiscovery, tr(c, "bt.localNetwork")).Transition(controlMotion)
 	})
-	formRow(c, p, tr(c, "bt.listenPort"), func() { rowInput(c, p, tr(c, "bt.listenPort"), tr(c, "common.auto"), &b.port, false) })
-	formRow(c, p, tr(c, "bt.peerLimit"), func() { rowInput(c, p, tr(c, "bt.perTorrentLimit"), tr(c, "common.auto"), &b.peers, false) })
+	formRow(c, p, width, port, func() { rowInput(c, p, tr(c, "bt.listenPort"), tr(c, "common.auto"), &b.port, false) })
+	formRow(c, p, width, peers, func() { rowInput(c, p, tr(c, "bt.perTorrentLimit"), tr(c, "common.auto"), &b.peers, false) })
 	ui.Text(c, tr(c, "bt.requiresRestart")).FontSize(12).TextColor(p.muted)
 }
 
@@ -181,8 +183,10 @@ func (b *btNetworkPanel) seeding(c *ui.Context, p palette) {
 	}
 	ui.Column(c.Key("seed-limits")).FillWidth().Gap(10).Opacity(reveal).Translate(0, -4*(1-reveal)).
 		AccessHidden(!on).IgnoreInput(!on).Children(func() {
-		numberWithUnit(c, p, tr(c, "bt.targetRatio"), tr(c, "bt.ratioUnit"), tr(c, "bt.noSeedingLimit"), &b.ratio)
-		numberWithUnit(c, p, tr(c, "bt.seedTime"), tr(c, "bt.minutes"), tr(c, "bt.noSeedingLimit"), &b.minutes)
+		ratio, duration := tr(c, "bt.targetRatio"), tr(c, "bt.seedTime")
+		width := formLabelWidth(c, ratio, duration)
+		numberWithUnit(c, p, width, ratio, tr(c, "bt.ratioUnit"), tr(c, "bt.noSeedingLimit"), &b.ratio)
+		numberWithUnit(c, p, width, duration, tr(c, "bt.minutes"), tr(c, "bt.noSeedingLimit"), &b.minutes)
 		ui.Text(c, tr(c, "bt.stopAtLimit")).FontSize(12).TextColor(p.muted)
 	})
 }
@@ -269,7 +273,8 @@ func (v *View) renderBTDetails(c *ui.Context, p palette, stage ui.Element) {
 		c.After(2 * time.Second)
 	}
 	preferenceSheet(c, p, stage, "bt-inspector", tr(c, "bt.details"), "network", &b.open, func() {
-		formRow(c, p, tr(c, "bt.peerLimit"), func() {
+		label := tr(c, "bt.peerLimit")
+		formRow(c, p, formLabelWidth(c, label), label, func() {
 			rowInput(c, p, tr(c, "bt.torrentPeerLimit"), tr(c, "bt.inherit"), &b.peerLimit, false)
 			if secondaryAction(c, tr(c, "common.apply")).Disabled(v.Busy).Clicked() {
 				n, err := optionalNumber(b.peerLimit)

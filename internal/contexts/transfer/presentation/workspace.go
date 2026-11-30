@@ -1,7 +1,9 @@
 package presentation
 
 import (
+	"math"
 	"path/filepath"
+	"strconv"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -37,7 +39,11 @@ func (v *View) selectCategory(id string) {
 }
 
 const (
-	sidebarWidth    = 174
+	sidebarMinWidth = 174
+	sidebarInset    = 12
+	categoryInset   = 11
+	categoryGap     = 9
+	categoryGlyph   = 17
 	workspaceInset  = 26
 	workspaceHeader = 64
 	settingsHeight  = 34
@@ -51,8 +57,17 @@ const (
 	cardGap         = 12
 )
 
-func (v *View) sidebar(c *ui.Context, p palette) {
-	rail := ui.Column(c).Width(sidebarWidth).FillHeight().Shrink(0).Padding(0, 12, footerInset)
+func (v *View) sidebarWidth(c *ui.Context) float32 {
+	var label float32
+	for _, cat := range categories {
+		label = max(label, widestCaption(c, 13, 570, tr(c, cat.title)))
+	}
+	counter, _ := c.MeasureText(0, ui.Span{Text: strconv.Itoa(len(v.Snapshot.Tasks)), Size: 11, Features: "tnum"})
+	return max(sidebarMinWidth, 2*(sidebarInset+categoryInset+categoryGap)+categoryGlyph+label+float32(math.Ceil(float64(counter))))
+}
+
+func (v *View) sidebar(c *ui.Context, p palette, width float32) {
+	rail := ui.Column(c).Width(width).FillHeight().Shrink(0).Padding(0, sidebarInset, footerInset)
 	rail.Children(func() {
 		const rowHeight, rowGap = 41, 5
 		top := max(float32(20), c.TitleBar().Bottom)
@@ -79,7 +94,7 @@ func (v *View) sidebar(c *ui.Context, p palette) {
 		ui.Column(c).ZIndex(1).Gap(rowGap).Children(func() {
 			for _, cat := range categories {
 				selected := !v.settingsOpen && v.Filter == cat.id
-				button := ui.ButtonBase(c.Key(cat.id)).FillWidth().Height(rowHeight).ZIndex(1).PaddingX(11).Label(tr(c, cat.title)).AccessSelected(selected).Radius(cornerRow).Transition(controlMotion)
+				button := ui.ButtonBase(c.Key(cat.id)).FillWidth().Height(rowHeight).ZIndex(1).PaddingX(categoryInset).Label(tr(c, cat.title)).AccessSelected(selected).Radius(cornerRow).Transition(controlMotion)
 				ink := p.muted
 				if selected {
 					ink = c.Theme().Text
@@ -87,9 +102,9 @@ func (v *View) sidebar(c *ui.Context, p palette) {
 					button.Background(p.panel.Alpha(.40))
 				}
 				button.Children(func() {
-					ui.Row(c).Fill().AlignItems(ui.Center).Gap(9).Children(func() {
-						ui.Icon(c, icons[cat.icon]).FontSize(17).TextColor(ink)
-						ui.Text(c, tr(c, cat.title)).Grow(1).FontSize(13).FontWeight(570).TextColor(ink)
+					ui.Row(c).Fill().AlignItems(ui.Center).Gap(categoryGap).Children(func() {
+						ui.Icon(c, icons[cat.icon]).FontSize(categoryGlyph).TextColor(ink)
+						ui.Text(c, tr(c, cat.title)).Grow(1).SingleLine().FontSize(13).FontWeight(570).TextColor(ink)
 						if count := v.count(cat.id); count > 0 {
 							ui.Textf(c, "%d", count).Transition(panelMotion).ContentTransition(numberChange).FontFeatures("tnum").FontSize(11).TextColor(ink)
 						}
