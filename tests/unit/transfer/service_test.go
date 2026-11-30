@@ -17,6 +17,7 @@ type fakeEngine struct {
 	enqueued    []application.TransferSpec
 	commands    []application.Command
 	observed    []application.Observation
+	observeErr  error
 	addErr      error
 }
 
@@ -48,7 +49,7 @@ func (f *fakeEngine) Execute(_ context.Context, _ string, cmd application.Comman
 	return nil
 }
 func (f *fakeEngine) Observe(context.Context) ([]application.Observation, error) {
-	return f.observed, nil
+	return f.observed, f.observeErr
 }
 
 type fakeRepo struct {

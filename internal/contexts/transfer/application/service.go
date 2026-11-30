@@ -713,7 +713,12 @@ func (s *Service) persist(ctx context.Context) error {
 func (s *Service) Flush(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.persist(ctx)
+	// Collect the last local engine update before shutdown, with time left to
+	// save the known queue even when aria2 no longer answers.
+	poll, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	_, err := s.refresh(poll)
+	return errors.Join(err, s.persist(ctx))
 }
 
 func (s *Service) RetryFTP(ctx context.Context, id, user, password string) error {

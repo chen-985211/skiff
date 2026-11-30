@@ -66,6 +66,18 @@ func (v *View) settingsPage(c *ui.Context, p palette) {
 					v.pickDefaultDirectory()
 				}
 				settingsDivider(c, p)
+				hint := tr(c, "settings.backgroundDownloadsHint")
+				if v.Actions.TrayUnavailable {
+					hint = tr(c, "settings.trayUnavailable")
+				}
+				settingsRow(c, ui.Row(c), "tray", tr(c, "settings.backgroundDownloads"), hint, v.backgroundSave.err, p, func(label ui.Element) {
+					active := !v.Actions.TrayUnavailable && v.backgroundSave.current(v.Snapshot.Preferences.BackgroundDownloads)
+					if settingsSwitch(c, p, label, "background-downloads", active, !v.Ready || v.API == nil || v.Actions.TrayUnavailable, hint) {
+						v.setBackgroundDownloads(!active)
+						c.Invalidate()
+					}
+				})
+				settingsDivider(c, p)
 				settingsRow(c, ui.Row(c), "download", tr(c, "settings.concurrency"), trf(c, "settings.concurrencyHint", i18n.Args{"limit": application.MaxConcurrency}), v.concurrencySave.err, p, func(ui.Element) { v.concurrencySetting(c, p) })
 				settingsDivider(c, p)
 				settingsRow(c, ui.Row(c), "clock", tr(c, "settings.globalLimit"), "", v.globalRateErr, p, func(ui.Element) { v.speedSelector(c, p, "", v.Snapshot.Preferences.DownloadLimit) })
@@ -115,12 +127,13 @@ func (v *View) settingsLink(c *ui.Context, p palette, icon, labelKey, value stri
 }
 func settingsRow(c *ui.Context, row ui.Element, icon, name, hint string, err error, p palette, control func(ui.Element)) {
 	_, h := c.Size()
-	row.Row().FillWidth().Height(min(60, max(44, (h-218)/8))).AlignItems(ui.Center).Justify(ui.Start).PaddingX(18).Gap(12).Children(func() {
+	rowHeight := min(60, max(40, (h-198)/10))
+	row.Row().FillWidth().Height(rowHeight).AlignItems(ui.Center).Justify(ui.Start).PaddingX(18).Gap(12).Children(func() {
 		ui.Box(c).Size(32, 32).Center().Radius(cornerSettingsIcon).Gradient(p.panel.Alpha(.74), p.tint.Alpha(.48), 135).Children(func() {
 			ui.Icon(c, icons[icon]).FontSize(18).TextColor(p.muted)
 		})
 		var label ui.Element
-		labels := ui.Column(c).MinWidth(0).Gap(3)
+		labels := ui.Column(c).MinWidth(0).Gap(min(3, rowHeight-40))
 		if hint != "" {
 			labels.Grow(1).ClipX()
 		}
@@ -206,10 +219,18 @@ func (v *View) themeSelector(c *ui.Context, p palette) {
 func (v *View) lightSwitch(c *ui.Context, p palette, label ui.Element) {
 	reduced := c.Preferences().ReduceMotion
 	enabled := !v.staticBackground() && !reduced
-	toggle := ui.SwitchBase(c.Key("flow-switch"), &enabled).Transition(controlMotion).Size(48, 32).AlignItems(ui.Center).LabelledBy(label).Disabled(!v.Ready || v.API == nil || reduced)
+	description := ""
 	if reduced {
-		toggle.Description(tr(c, "settings.reduceMotion"))
+		description = tr(c, "settings.reduceMotion")
 	}
+	if settingsSwitch(c, p, label, "flow-switch", enabled, !v.Ready || v.API == nil || reduced, description) {
+		v.flowSave.choose(v, &v.Snapshot.Preferences.StaticBackground, !v.staticBackground(), v.API.SetStaticBackground)
+		c.Invalidate()
+	}
+}
+
+func settingsSwitch(c *ui.Context, p palette, label ui.Element, key string, enabled, disabled bool, description string) bool {
+	toggle := ui.SwitchBase(c.Key(key), &enabled).Transition(controlMotion).Size(48, 32).AlignItems(ui.Center).LabelledBy(label).Description(description).Disabled(disabled)
 	position := toggle.AnimateTo("thumb", amount(enabled), switchSpring)
 	track := p.border.Mix(p.muted, .30).Mix(p.active, max(float32(0), min(1, position)))
 	toggle.Children(func() {
@@ -217,10 +238,36 @@ func (v *View) lightSwitch(c *ui.Context, p palette, label ui.Element) {
 			ui.Box(c).Absolute().Left(3).Top(3).Size(20, 20).Radius(cornerCompact).Translate(22*position, 0).Background(p.panel).Shadow(0, 1, 2, 0, p.scrim.Alpha(.22))
 		})
 	})
-	if toggle.Changed() {
-		v.flowSave.choose(v, &v.Snapshot.Preferences.StaticBackground, !v.staticBackground(), v.API.SetStaticBackground)
-		c.Invalidate()
+	return toggle.Changed()
+}
+
+func (v *View) setBackgroundDownloads(enabled bool) {
+	v.backgroundSave.store(v, enabled, v.API.SetBackgroundDownloads, func(written, latest bool, err error) {
+		if err == nil {
+			v.Snapshot.Preferences.BackgroundDownloads = written
+		}
+		saved := v.Snapshot.Preferences.BackgroundDownloads
+		if latest != written && latest != saved {
+			v.setBackgroundDownloads(latest)
+			return
+		}
+		if changed := v.Actions.BackgroundDownloadsChanged; changed != nil {
+			changed(saved)
+		}
+		if closeWindow := v.afterBackgroundSave; closeWindow != nil {
+			v.afterBackgroundSave = nil
+			closeWindow()
+		}
+	})
+}
+
+// If a close races a switch click, apply the final saved choice to the tray first.
+func (v *View) AfterBackgroundDownloadsSaved(closeWindow func()) {
+	if v.backgroundSave.pending != nil {
+		v.afterBackgroundSave = closeWindow
+		return
 	}
+	closeWindow()
 }
 
 func (v *View) concurrencyLimit() int {

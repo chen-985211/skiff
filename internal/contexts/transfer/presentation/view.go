@@ -22,23 +22,26 @@ type API interface {
 	SetTheme(context.Context, application.ThemeMode) error
 	SetDefaultDirectory(context.Context, string) error
 	SetStaticBackground(context.Context, bool) error
+	SetBackgroundDownloads(context.Context, bool) error
 	AddWithOptions(context.Context, string, string, application.AddOptions) (application.BatchResult, error)
 	Execute(context.Context, string, application.Command) error
 	SetPaused(context.Context, []string, bool) error
 	Snapshot() application.Snapshot
 }
 type Actions struct {
-	ChosenLocale   func() string
-	SetLocale      func(string)
-	PickSource     func(bool, func(string, error))
-	SaveTorrent    func(string, func(string, error))
-	PickTorrent    func(func(string, error))
-	Context        context.Context
-	DownloadEngine func()
-	OpenDirectory  func(string, func(error))
-	Dispatch       func(func())
-	PickDirectory  func(string, func(string, error))
-	Reveal         func(string) error
+	BackgroundDownloadsChanged func(bool)
+	TrayUnavailable            bool
+	ChosenLocale               func() string
+	SetLocale                  func(string)
+	PickSource                 func(bool, func(string, error))
+	SaveTorrent                func(string, func(string, error))
+	PickTorrent                func(func(string, error))
+	Context                    context.Context
+	DownloadEngine             func()
+	OpenDirectory              func(string, func(error))
+	Dispatch                   func(func())
+	PickDirectory              func(string, func(string, error))
+	Reveal                     func(string) error
 }
 type composeDraft struct {
 	attachments          attachmentDraft
@@ -79,6 +82,8 @@ type View struct {
 	concurrencyEdited                              bool
 	themeSave                                      preferenceSave[application.ThemeMode]
 	flowSave                                       preferenceSave[bool]
+	backgroundSave                                 preferenceSave[bool]
+	afterBackgroundSave                            func()
 	batchNotice                                    messageError
 	settingsOpen                                   bool
 	light                                          windowLight

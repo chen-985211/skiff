@@ -23,15 +23,16 @@ func (mode ThemeMode) valid() bool {
 }
 
 type Preferences struct {
-	BT                BTSettings      `json:",omitzero"`
-	Network           NetworkSettings `json:",omitzero"`
-	DownloadLimit     int64           `json:",omitempty"`
-	Disk              DiskSettings    `json:",omitzero"`
-	RecentDirectories [5]string       `json:",omitempty"`
-	Concurrency       int             `json:",omitempty"`
-	Theme             ThemeMode       `json:",omitempty"`
-	DefaultDirectory  string
-	StaticBackground  bool
+	BT                  BTSettings      `json:",omitzero"`
+	Network             NetworkSettings `json:",omitzero"`
+	DownloadLimit       int64           `json:",omitempty"`
+	Disk                DiskSettings    `json:",omitzero"`
+	RecentDirectories   [5]string       `json:",omitempty"`
+	Concurrency         int             `json:",omitempty"`
+	Theme               ThemeMode       `json:",omitempty"`
+	DefaultDirectory    string
+	StaticBackground    bool
+	BackgroundDownloads bool `json:",omitempty"`
 }
 
 func (s *Service) SetDefaultDirectory(ctx context.Context, path string) error {
@@ -50,6 +51,14 @@ func (s *Service) SetStaticBackground(ctx context.Context, still bool) error {
 	defer s.mu.Unlock()
 	next := s.preferences
 	next.StaticBackground = still
+	return s.savePreferences(ctx, next)
+}
+
+func (s *Service) SetBackgroundDownloads(ctx context.Context, enabled bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	next := s.preferences
+	next.BackgroundDownloads = enabled
 	return s.savePreferences(ctx, next)
 }
 

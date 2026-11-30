@@ -56,10 +56,19 @@ func Run(logger *diagnostics.Logger) error {
 	}
 	defer bridge.Close()
 	closing, closed := false, false
-	mygo.App.OnSecondInstance(func([]string, string) {
-		if win != nil && !closing {
+	showMain := func() {
+		if win != nil && !closing && !win.IsDestroyed() {
+			if win.IsMinimized() {
+				win.Restore()
+			}
 			win.Show()
 			win.Focus()
+		}
+	}
+	mygo.App.OnSecondInstance(func([]string, string) { showMain() })
+	mygo.App.OnActivate(func(visible bool) {
+		if !visible {
+			showMain()
 		}
 	})
 	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
@@ -179,29 +188,86 @@ func Run(logger *diagnostics.Logger) error {
 		}
 		view = presentation.New(nil, actions)
 		win = mygo.NewWindow(mygo.WindowOptions{Title: i18n.Text(mygo.App.Locale(), "common.appName"), TitleBarStyle: mygo.TitleBarHiddenInset, Width: 1020, Height: 680, MinWidth: 800, MinHeight: 560, StateKey: "skiff-main", Content: ui.View(view.Render)})
+		var tray *mygo.Tray
+		setBackground := func(enabled bool) {
+			if !enabled {
+				if tray != nil {
+					tray.Destroy()
+					tray = nil
+				}
+				return
+			}
+			if tray == nil && !closing && !view.Actions.TrayUnavailable {
+				var err error
+				tray, err = newBackgroundTray(mygo.App.Locale(), showMain)
+				if err != nil {
+					view.Actions.TrayUnavailable = true
+					logger.Unexpected(logger.Start("desktop.tray", "create"), err)
+				}
+			}
+		}
+		view.Actions.BackgroundDownloadsChanged = setBackground
+		prefsLoaded, closeRequested := false, false
+		win.OnClose(func(e *mygo.CloseEvent) {
+			if closed {
+				return
+			}
+			e.PreventDefault()
+			if closing {
+				return
+			}
+			if !prefsLoaded {
+				closeRequested = true
+				return
+			}
+			view.AfterBackgroundDownloadsSaved(func() {
+				if closing {
+					return
+				}
+				if tray != nil {
+					win.Hide()
+				} else {
+					mygo.App.Quit()
+				}
+			})
+		})
+		mygo.App.OnWillQuit(func(*mygo.QuitEvent) { setBackground(false) })
 		setMenu := func(locale string) {
 			mygo.App.SetMenu(mygo.NewMenu([]*mygo.MenuItem{
 				{Role: mygo.RoleAppMenu},
-				{Label: i18n.Text(locale, "common.file"), Submenu: []*mygo.MenuItem{{Label: i18n.Text(locale, "native.newDownload"), Accelerator: "CmdOrCtrl+N", Click: func(*mygo.MenuItem, *mygo.Window) { view.OpenNew(); win.Invalidate() }}, browserMenu(locale, win, bridge, logger)}},
+				{Label: i18n.Text(locale, "common.file"), Submenu: []*mygo.MenuItem{{Label: i18n.Text(locale, "native.newDownload"), Accelerator: "CmdOrCtrl+N", Click: func(*mygo.MenuItem, *mygo.Window) { showMain(); view.OpenNew(); win.Invalidate() }}, browserMenu(locale, win, bridge, logger)}},
 				{Role: mygo.RoleEditMenu}, {Role: mygo.RoleWindowMenu},
 			}))
 		}
 		setMenu(mygo.App.Locale())
-		mygo.App.OnLocaleChanged(setMenu)
+		mygo.App.OnLocaleChanged(func(locale string) {
+			setMenu(locale)
+			if tray != nil && !closing {
+				tray.SetMenu(trayMenu(locale, showMain))
+			}
+		})
 		go func() {
-			installation := observedInstallation{EngineInstallation: aria2.NewInstallation(dataDir), logger: logger}
-			binary, err := application.PrepareEngine(pollCtx, installation, installRequests, func(reason error) {
-				win.Update(func() { view.OfferEngineDownload(reason) })
+			repo := persistence.Repository{Path: filepath.Join(dataDir, "tasks.json")}
+			state, err := repo.Load(pollCtx)
+			win.Update(func() {
+				view.Snapshot.Preferences.BackgroundDownloads = state.Preferences.BackgroundDownloads
+				setBackground(state.Preferences.BackgroundDownloads)
+				prefsLoaded = true
+				if closeRequested && !closing {
+					win.Close()
+				}
 			})
+			installation := observedInstallation{EngineInstallation: aria2.NewInstallation(dataDir), logger: logger}
+			var binary string
+			if err == nil {
+				binary, err = application.PrepareEngine(pollCtx, installation, installRequests, func(reason error) {
+					win.Update(func() { view.OfferEngineDownload(reason) })
+				})
+			}
 			startup := logger.Start("transfer.engine", "start")
 			ctx, cancel := context.WithTimeout(pollCtx, 12*time.Second)
-			repo := persistence.Repository{Path: filepath.Join(dataDir, "tasks.json")}
 			if err == nil {
-				var state application.State
-				state, err = repo.Load(ctx)
-				if err == nil {
-					process, err = aria2.StartConfigured(ctx, dataDir, binary, state.Preferences)
-				}
+				process, err = aria2.StartConfigured(ctx, dataDir, binary, state.Preferences)
 			}
 			if err == nil {
 				service = application.New(process.Client, repo, defaultDirectory, newID, application.WithAttachmentReader(aria2.ReadAttachments), application.WithVideoReader(aria2.ReadVideos))
@@ -216,7 +282,7 @@ func Run(logger *diagnostics.Logger) error {
 			if err != nil {
 				if pollCtx.Err() == nil {
 					logger.TransferFailure(startup, err)
-					win.Update(func() { view.FinishEngineStartup(nil, application.Snapshot{}, err) })
+					win.Update(func() { view.FinishEngineStartup(nil, view.Snapshot, err) })
 				}
 				return
 			}

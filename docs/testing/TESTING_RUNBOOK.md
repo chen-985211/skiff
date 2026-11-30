@@ -17,6 +17,7 @@
 | 本地 UI 门禁（设计规则与界面回归） | `make check-ui` |
 | 目标 Red/Green | `go test ./tests/unit/transfer -run TestName -v` |
 | 集成 | `go test -tags integration ./tests/integration/... -v` |
+| macOS 原生菜单栏、关窗下载与退出恢复（需桌面会话） | `go test -count=1 -tags 'integration desktop' ./tests/integration/transfer -run '^TestDesktopBackgroundDownloads$' -v` |
 | 日常完整检查（格式、vet、全部用例、构建） | `make check` |
 | 深度竞态检查（包含软件渲染） | `make test-race` |
 | 静态检查 | `go vet ./...` |

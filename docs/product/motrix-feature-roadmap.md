@@ -24,9 +24,11 @@
 
   **验收记录（2026-11-30，macOS）**　使用两个本地 HTTP 服务和独立 aria2 进程，4 MiB 样本在约 1.5 MiB 处中断。两条恢复路径均写回原文件，已完成的 1 MiB 分片没有整片重传，成品 SHA-256 与原件一致。改变 ETag、长度、路径或 `versionId`，任务会提示来源变化。若原始 ETag 只出现在 HEAD，或恢复探测、实际取数时缺少强 ETag，任务会提示无法确认版本。每种拒绝场景都实际执行了另存重下，并核对原部分文件和 `.aria2` 续传记录的 SHA-256 保持一致。[9 个双服务集成场景](../../tests/integration/transfer/signed_resume_test.go) · [签名参数和旧任务回归](../../tests/unit/transfer/signed_source_test.go) · [提示与另存确认](../../tests/unit/transfer/resume_test.go)
 
-- [ ] **02 关窗后继续下载**　用户可把 Skiff 留在 macOS 菜单栏或系统托盘，从那里重新打开主窗口，也可明确选择「退出」。当前关闭最后一个窗口会退出应用并停止引擎。[Skiff 窗口生命周期](../../internal/platform/desktop/app.go) · [Motrix 托盘与窗口行为](https://motrix.app/zh/manual/interface-overview/)
+- [x] **02 关窗后继续下载**　在「设置 → 下载」开启「关窗后继续下载」后，关闭主窗口会让 Skiff 留在后台。可从菜单栏或系统托盘选择「显示主窗口」或「退出 Skiff」。开关默认关闭，关闭时沿用关窗退出的行为。[Skiff 窗口生命周期](../../internal/platform/desktop/app.go) · [Motrix 托盘与窗口行为](https://motrix.app/zh/manual/interface-overview/)
 
   **验收**　下载一个限速文件，另留一项手动暂停。启用后台下载后关闭最后一个窗口，服务端继续发送数据。通过托盘或菜单栏再次打开时，原任务已有新增进度或已完成，暂停项仍暂停，桌面只有一个主窗口和一个下载引擎。选择「退出」后队列保存，引擎正常结束，重新启动可找到任务及其进度。
+
+  **验收记录（2026-11-30，macOS）**　从本地 HTTP 服务下载两份 14 MiB 文件，分别限速 768 KiB/s。手动暂停一项并关窗后，服务端又向活动项发送了至少 768 KiB。从原生菜单栏连续两次选择「显示主窗口」，均回到同一窗口，只有一个 aria2 进程。一次实测中，活动项从 784 KiB 增至 2,000 KiB，暂停项保持 720 KiB。选择「退出 Skiff」后引擎结束，重启后两项均按既有规则暂停，任务卡片各自显示已保存的进度。关闭开关后，关窗会正常退出。[原生桌面验收](../../tests/integration/transfer/background_desktop_darwin_test.go) · [设置保存与末次进度回归](../../tests/unit/transfer/background_downloads_test.go) · [复跑命令](../testing/TESTING_RUNBOOK.md)
 
 ## P1 日常下载与桌面发行
 
