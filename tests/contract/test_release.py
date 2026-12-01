@@ -40,8 +40,9 @@ class ReleasePreparation(unittest.TestCase):
         self.assertEqual({p.name for p in self.output.iterdir()}, set(PACKAGES.values()))
         for original, published in PACKAGES.items():
             self.assertEqual((self.output / published).read_bytes(), original.encode())
-        self.assertIn("macOS 首次打开", result.stdout)
-        self.assertIn("仍要打开", result.stdout)
+        self.assertIn("## Open Skiff for the first time on macOS", result.stdout)
+        self.assertIn("Open Anyway", result.stdout)
+        self.assertIn("https://support.apple.com/en-us/102445", result.stdout)
         self.assertIn("xattr -dr com.apple.quarantine /Applications/Skiff.app", result.stdout)
         self.assertIn("https://github.com/example/skiff/releases/download/v2.3.4/skiff-2.3.4-macos-arm64.dmg", result.stdout)
         self.assertNotIn("v0.1.0", result.stdout)
