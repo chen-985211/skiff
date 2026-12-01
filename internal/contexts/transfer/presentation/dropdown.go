@@ -85,6 +85,10 @@ func dropdownControl(c *ui.Context, p palette, label, value string, disabled boo
 			Open: open,
 			Panel: func(panel ui.Element) {
 				menuPanel = panel
+				// Removing a focused history row can leave the open menu without a key target.
+				if style == toolbarMenu && wasOpen && !panel.FocusWithin() {
+					panel.Focus()
+				}
 				panel.AttachedOrigin().MinWidth(max(144, trigger.Bounds().W)).Padding(4).Radius(cornerSmall).Background(menu.Surface).Border(1, menu.Border).
 					NoShadow().Transition(dropdownMotion)
 			},

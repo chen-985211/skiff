@@ -97,7 +97,7 @@ type Engine interface {
 	Observe(context.Context) ([]Observation, error)
 }
 type State struct {
-	RecentLinks     RecentLinks      `json:",omitzero"`
+	SearchHistory   SearchHistory    `json:",omitzero"`
 	BTSubscriptions []BTSubscription `json:",omitempty"`
 	Preferences     Preferences
 	Version         int
@@ -127,7 +127,7 @@ type TaskDTO struct {
 	CanRestart                                    bool
 }
 type Snapshot struct {
-	RecentLinks     RecentLinks
+	SearchHistory   SearchHistory
 	BTSubscriptions []BTSubscription
 	Preferences     Preferences
 	Tasks           []TaskDTO
@@ -139,7 +139,7 @@ type Snapshot struct {
 // Service is the single serialized entry point for download intent and progress.
 // Call it from workers, never from the UI thread.
 type Service struct {
-	recentLinks        RecentLinks
+	searchHistory      SearchHistory
 	recheckMedia       map[string]bool
 	completedMedia     map[string]error
 	probeCount         int
@@ -212,6 +212,7 @@ func (s *Service) Open(ctx context.Context) error {
 		return err
 	}
 	s.preferences = state.Preferences
+	s.searchHistory = state.SearchHistory
 	s.subscriptions = make(map[string]BTSubscription)
 	for _, sub := range state.BTSubscriptions {
 		if sub.Error != "" && sub.Failure == "" {
@@ -236,7 +237,6 @@ func (s *Service) Open(ctx context.Context) error {
 	if state.Directory != "" {
 		s.directory = state.Directory
 	}
-	s.recentLinks = state.RecentLinks
 	s.tasks = nil
 	clear(s.completedMedia)
 	clear(s.recheckMedia)
@@ -246,9 +246,6 @@ func (s *Service) Open(ctx context.Context) error {
 	clear(s.sourceRetryAt)
 	for _, record := range state.Tasks {
 		task := domain.Restore(record)
-		if state.RecentLinks[0].URL == "" {
-			s.recentLinks.remember(record, task.Record().Name)
-		}
 		if record.Status == domain.Complete && record.HasMediaCache() && !record.RemovalPending {
 			var pending bool
 			var err error
@@ -318,7 +315,7 @@ func (s *Service) Open(ctx context.Context) error {
 					return err
 				}
 			}
-			s.apply(task, o)
+			apply(task, o)
 			if task.Allows(domain.Pause) {
 				if err := s.engine.Execute(ctx, r.ID, Pause); err != nil {
 					return err
@@ -526,20 +523,11 @@ func (s *Service) removeTask(ctx context.Context, index int) error {
 	return nil
 }
 
-func (s *Service) apply(task *domain.Task, o Observation) {
-	before := task.Record()
+func apply(task *domain.Task, o Observation) {
 	if task.Record().TorrentHash != "" {
 		o.Name, o.Path = "", ""
 	}
 	task.Observe(domain.Observation{ProgressKnown: o.ProgressKnown, MergeProgress: o.MergeProgress, Merging: o.Merging, Seeding: o.Seeding, AwaitingVideoName: o.AwaitingVideoName, NextInQueue: o.NextInQueue, Connections: o.Connections, Status: domain.Status(o.Status), Name: o.Name, Path: o.Path, Error: o.Error, Failure: o.Failure, Total: o.Total, Completed: o.Completed, Speed: o.Speed})
-	if after := task.Record(); after.Name != before.Name {
-		for i, link := range s.recentLinks {
-			if link.TaskID == after.ID {
-				s.recentLinks[i].Name = after.Name
-				break
-			}
-		}
-	}
 }
 func (s *Service) Refresh(ctx context.Context) error {
 	if err := s.RefreshTransfers(ctx); err != nil {
@@ -636,7 +624,7 @@ func (s *Service) refresh(ctx context.Context) ([]domain.Record, error) {
 				o.Status, o.Error, o.Failure = string(domain.WaitingNetwork), "", ""
 				s.scheduleNetworkRecovery(transferSpec(before, false), o.RetryAt)
 			}
-			s.apply(&s.tasks[i], o)
+			apply(&s.tasks[i], o)
 			after := s.tasks[i].Record()
 			if after.Status == domain.Complete {
 				delete(s.sourceRetryAt, after.ID)
@@ -696,7 +684,7 @@ func (s *Service) Snapshot() Snapshot {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	directory := s.downloadDirectory()
-	snap := Snapshot{RecentLinks: s.recentLinks, BTSubscriptions: s.btSources(), Directory: directory, Preferences: s.preferences}
+	snap := Snapshot{SearchHistory: s.searchHistory, BTSubscriptions: s.btSources(), Directory: directory, Preferences: s.preferences}
 	for _, task := range s.tasks {
 		r := task.Record()
 		dto := TaskDTO{VideoRecovery: s.videoRecovery(task), Merging: task.Merging(), Seeding: task.Seeding(), PeerLimit: r.PeerLimit, TorrentHash: r.TorrentHash, DownloadLimit: r.DownloadLimit, MirrorSource: r.MirrorSource, NeedsFTPLogin: r.Failure == domain.FTPLoginRequired, CanPrioritize: task.Allows(Prioritize), NextInQueue: task.NextInQueue(), Connections: task.Connections(), ConnectionLimit: r.ConnectionLimit, ID: r.ID, URL: r.URL, Name: r.Name, Directory: r.Directory, Path: r.Path, Status: string(r.Status), Error: r.Error, Failure: r.Failure, Total: r.Total, Completed: r.Completed, Speed: r.Speed, Progress: task.Progress(), CanPause: task.Allows(Pause), CanResume: task.Allows(Resume), CanRetry: task.Allows(Retry), CanRestart: task.Allows(Restart)}
@@ -712,7 +700,7 @@ func (s *Service) Snapshot() Snapshot {
 	return snap
 }
 func (s *Service) persist(ctx context.Context) error {
-	state := State{RecentLinks: s.recentLinks, BTSubscriptions: s.btSources(), Version: 1, Directory: s.directory, Preferences: s.preferences}
+	state := State{SearchHistory: s.searchHistory, BTSubscriptions: s.btSources(), Version: 1, Directory: s.directory, Preferences: s.preferences}
 	for _, task := range s.tasks {
 		r := task.Record()
 		r.Speed = 0

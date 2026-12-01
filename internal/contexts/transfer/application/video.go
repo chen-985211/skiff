@@ -45,19 +45,12 @@ type VideoReader func(context.Context, string, NetworkSettings) ([]PageVideo, er
 
 func WithVideoReader(read VideoReader) ServiceOption { return func(s *Service) { s.readVideos = read } }
 func (s *Service) FindVideos(ctx context.Context, source string, network NetworkSettings) ([]PageVideo, error) {
-	if !IsAttachmentPageURL(source) {
-		return nil, ErrAttachmentPageURL
-	}
-	if s.readVideos == nil {
-		return nil, ErrCommandUnavailable
-	}
-	s.mu.Lock()
-	network = s.effectiveNetwork(network)
-	s.mu.Unlock()
-	if err := network.Validate(); err != nil {
+	search := PageSearch{URL: strings.TrimSpace(source), Video: true}
+	network, err := s.beginPageSearch(ctx, search, network)
+	if err != nil {
 		return nil, err
 	}
-	return s.readVideos(ctx, strings.TrimSpace(source), network)
+	return s.readVideos(ctx, search.URL, network)
 }
 
 var mediaNameChars = regexp.MustCompile(`[<>:"/\\|?*[:cntrl:]]`)

@@ -78,11 +78,13 @@ func (v *View) findPage(video bool) {
 		} else {
 			files, err = api.FindAttachments(ctx, source, network)
 		}
+		history := api.Snapshot().SearchHistory
 		v.dispatch(func() {
 			if seq != a.lookup {
 				return
 			}
 			a.cancel = nil
+			v.Snapshot.SearchHistory = history
 			if !v.DialogOpen || v.bt.tab != 0 || v.URLs != source {
 				return
 			}

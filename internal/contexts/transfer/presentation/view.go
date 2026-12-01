@@ -9,6 +9,7 @@ import (
 )
 
 type API interface {
+	ForgetPageSearch(context.Context, string) error
 	FindVideos(context.Context, string, application.NetworkSettings) ([]application.PageVideo, error)
 	RecoverSubtitles(context.Context, string, []application.VideoSubtitle, string, int, application.NetworkSettings) (application.BatchResult, error)
 	AddVideos(context.Context, []application.VideoSelection, string, int, application.NetworkSettings) (application.BatchResult, error)
@@ -62,6 +63,8 @@ type composeDraft struct {
 
 type View struct {
 	composeDraft
+	forgettingSearch                               string
+	searchRemovalFailed                            bool
 	savedDraft                                     *composeDraft
 	btNetwork                                      btNetworkPanel
 	btInfo                                         btInspector

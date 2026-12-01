@@ -15,6 +15,8 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"skiff/internal/contexts/transfer/application"
+	"skiff/internal/contexts/transfer/infrastructure/aria2"
+	"skiff/internal/contexts/transfer/infrastructure/persistence"
 	"skiff/internal/contexts/transfer/presentation"
 )
 
@@ -107,4 +109,44 @@ func TestWebAttachmentPDFSelectionAcceptance(t *testing.T) {
 		delete(want, name)
 	}
 	t.Log("PDF selection: 2 new, 2 duplicates, 3 PDF files verified, 0 ZIP requests")
+}
+
+func TestSearchHistoryKeepsOriginalPageAcrossRestartAndForgetsIt(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/course", func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/resources", http.StatusFound) })
+	mux.HandleFunc("/resources", func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, `<a href="/files/course.pdf">Handout</a>`) })
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	_, client, state := downloadServiceWithClient(t)
+	queue := filepath.Join(state, "tasks.json")
+	dir := t.TempDir()
+	if err := os.WriteFile(queue, []byte(`{"Version":1,"RecentLinks":[{"URL":"https://old.test/asset.zip","Name":"asset.zip"}],"Tasks":[{"ID":"0000000000000011","URL":"https://old.test/asset.zip","Name":"asset.zip","Status":"complete"}]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	open := func() *application.Service {
+		s := application.New(client, persistence.Repository{Path: queue}, dir, nil, application.WithAttachmentReader(aria2.ReadAttachments))
+		if err := s.Open(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	s := open()
+	if s.Snapshot().SearchHistory[0].URL != "" {
+		t.Fatal("old downloads became search history")
+	}
+	url := server.URL + "/course?semester=1"
+	files, err := s.FindAttachments(t.Context(), url, application.NetworkSettings{})
+	if err != nil || len(files) != 1 {
+		t.Fatalf("search: %v, %v", files, err)
+	}
+	s = open()
+	if got := s.Snapshot().SearchHistory; got[0].URL != url || got[0].Video || got[1].URL != "" {
+		t.Fatalf("restored wrong source: %+v", got)
+	}
+	if err := s.ForgetPageSearch(t.Context(), url); err != nil {
+		t.Fatal(err)
+	}
+	if snap := open().Snapshot(); snap.SearchHistory[0].URL != "" || len(snap.Tasks) != 1 {
+		t.Fatalf("deleted entry returned or queue changed: %+v", snap)
+	}
 }

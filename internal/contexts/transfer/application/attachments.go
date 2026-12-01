@@ -30,19 +30,12 @@ func IsAttachmentPageURL(text string) bool {
 }
 
 func (s *Service) FindAttachments(ctx context.Context, source string, network NetworkSettings) ([]Attachment, error) {
-	if !IsAttachmentPageURL(source) {
-		return nil, ErrAttachmentPageURL
-	}
-	if s.readAttachments == nil {
-		return nil, ErrCommandUnavailable
-	}
-	s.mu.Lock()
-	network = s.effectiveNetwork(network)
-	s.mu.Unlock()
-	if err := network.Validate(); err != nil {
+	search := PageSearch{URL: strings.TrimSpace(source), Video: false}
+	network, err := s.beginPageSearch(ctx, search, network)
+	if err != nil {
 		return nil, err
 	}
-	return s.readAttachments(ctx, strings.TrimSpace(source), network)
+	return s.readAttachments(ctx, search.URL, network)
 }
 
 // Attachments may come from multiple origins. Only connection and network

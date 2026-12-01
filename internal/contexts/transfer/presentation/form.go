@@ -149,7 +149,7 @@ func (v *View) newDialog(c *ui.Context, p palette, anchor ui.Rect, reveal, railW
 
 func (v *View) composeTools(c *ui.Context, p palette, width, ink, btInk float32, disabled bool) ui.Element {
 	actionWidth := max(64, widestCaption(c, 12, 550, tr(c, "download.advancedShort"), tr(c, "common.back"))+15+6+8)
-	recentWidth := widestCaption(c, 12, 550, tr(c, "download.recentLinks")) + 15 + 6 + 10
+	recentWidth := widestCaption(c, 12, 550, tr(c, "page.recentSearches")) + 15 + 6 + 10
 	baseWidth := max(composeToolWidth, actionWidth)
 	linkWidth := max(baseWidth, recentWidth+6+actionWidth)
 	toolWidth := baseWidth + (linkWidth-baseWidth)*(1-ink)*(1-btInk)
@@ -184,7 +184,7 @@ func (v *View) composeTools(c *ui.Context, p palette, width, ink, btInk float32,
 				if !v.advanced || ink < 1 {
 					ui.Box(c.Key("recent-links")).Width(recentWidth).Transition(pageFade).Opacity(editorOpacity(1 - ink)).
 						AccessHidden(v.advanced).IgnoreInput(v.advanced).Children(func() {
-						v.recentLinksMenu(c, p, disabled || v.advanced)
+						v.recentSearchesMenu(c, p, width-actionWidth-6, disabled || v.advanced || v.savedDraft != nil)
 					})
 				}
 				toggle = v.advancedToggle(c, p, actionWidth, ink, disabled || !v.advanced && (v.attachments.open || v.attachments.cancel != nil))
@@ -344,6 +344,17 @@ func (v *View) linkText(c *ui.Context, p palette, toolbar float32) {
 			v.loadHeaders(request.Headers)
 			c.Invalidate()
 		}
+	}
+}
+
+// A change to the draft invalidates the same page lookup and imported credentials
+// whether it came from typing or from the search history.
+func (v *View) linksEdited() {
+	v.attachments.cancelLookup()
+	v.FormError = nil
+	if v.importedURL != "" && v.URLs != v.importedURL {
+		v.fields = nil
+		v.importedURL = ""
 	}
 }
 

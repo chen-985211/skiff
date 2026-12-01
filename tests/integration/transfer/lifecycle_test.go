@@ -232,13 +232,6 @@ func TestRealDownloadPauseRestartResumeAndRemoveKeepsFile(t *testing.T) {
 	if _, err := os.Stat(done.Path); err != nil {
 		t.Fatal("removal deleted the downloaded file")
 	}
-	saved, err := repo.Load(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if link := saved.RecentLinks[0]; link.URL != server.URL+"/fixture.bin" || link.Name != "fixture.bin" {
-		t.Fatalf("reusable link after restart, completion and removal: %+v", link)
-	}
 }
 func TestRealHTTPFailureCanRetrySuccessfully(t *testing.T) {
 	cases := []struct {
