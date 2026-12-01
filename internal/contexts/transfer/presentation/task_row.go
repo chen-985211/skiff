@@ -43,12 +43,13 @@ func cardPill(c *ui.Context, pill ui.Element, icon, text, alternate, status stri
 	})
 }
 
-func cardAction(c *ui.Context, icon, text, label, status string, change ui.ContentTransition) bool {
+func cardAction(c *ui.Context, icon, text, label, status string, change ui.ContentTransition, disabled bool) bool {
 	key := label
 	if status != "" {
 		key = "primary-action"
 	}
-	b := ui.ButtonBase(c.Key(key)).Label(label).Tooltip(label).Transition(controlMotion)
+	b := ui.ButtonBase(c.Key(key)).Label(label).Tooltip(label).Disabled(disabled).Transition(controlMotion)
+	b.Opacity(1 - .35*b.AnimateTo("pending", amount(disabled), colorFade))
 	b.Background(c.Theme().Surface.Alpha(.38))
 	if b.Hovered() {
 		b.Background(c.Theme().SurfaceHover)
@@ -76,6 +77,7 @@ func (v *View) rowActions(c *ui.Context, t application.TaskDTO, displayStatus st
 	if v.Busy {
 		return
 	}
+	pending := v.pendingTasks[t.ID]
 	ui.Row(c).FillWidth().Gap(8).Children(func() {
 		var cmd application.Command
 		label, text, icon := tr(c, "task.fileDetails"), tr(c, "task.details"), "file"
@@ -103,7 +105,7 @@ func (v *View) rowActions(c *ui.Context, t application.TaskDTO, displayStatus st
 			state := statusText(c, displayStatus)
 			badge := ui.Box(c.Key("task-status")).Role(ui.RoleStatus).Label(state).Background(c.Theme().Surface.Alpha(.38))
 			cardPill(c, badge, stateSymbol(displayStatus), state, state, displayStatus, change)
-		} else if cardAction(c, icon, text, label, displayStatus, change) {
+		} else if cardAction(c, icon, text, label, displayStatus, change, pending) {
 			if t.VideoRecovery.Page != "" {
 				v.reopenVideo(t)
 				c.Invalidate()
@@ -120,16 +122,16 @@ func (v *View) rowActions(c *ui.Context, t application.TaskDTO, displayStatus st
 				c.Invalidate()
 			}
 		}
-		if t.CanPrioritize && cardAction(c, "download", tr(c, "task.prioritize"), tr(c, "task.prioritize"), "", textChange) {
+		if t.CanPrioritize && cardAction(c, "download", tr(c, "task.prioritize"), tr(c, "task.prioritize"), "", textChange, pending) {
 			v.command(t.ID, application.Prioritize)
 		}
 		if t.NextInQueue {
 			ui.Text(c.Key("next-in-queue"), tr(c, "task.priority")).Transition(pageFade).FontSize(12).TextColor(c.Theme().TextMuted)
 		}
-		if t.CanRestart && cardAction(c, "restart", tr(c, "task.restart"), tr(c, "task.restart"), "", textChange) {
+		if t.CanRestart && cardAction(c, "restart", tr(c, "task.restart"), tr(c, "task.restart"), "", textChange, pending) {
 			v.RestartID, v.RestartOpen = t.ID, true
 		}
-		if t.Path != "" && v.Actions.Reveal != nil && cardAction(c, "folder", tr(c, "task.location"), tr(c, "task.reveal"), "", textChange) {
+		if t.Path != "" && v.Actions.Reveal != nil && cardAction(c, "folder", tr(c, "task.location"), tr(c, "task.reveal"), "", textChange, false) {
 			v.setTaskError(t.ID, v.Actions.Reveal(t.Path))
 			c.Invalidate()
 		}
@@ -141,7 +143,8 @@ func (v *View) removeTaskButton(c *ui.Context, id string) {
 		return
 	}
 	label := tr(c, "task.remove")
-	b := ui.ButtonBase(c.Key("remove-task")).Transition(controlMotion).Absolute().Top(8).Right(8).ZIndex(2).Size(30, 30).Center().Radius(cornerRemove).Label(label).Tooltip(label)
+	b := ui.ButtonBase(c.Key("remove-task")).Transition(controlMotion).Absolute().Top(8).Right(8).ZIndex(2).Size(30, 30).Center().Radius(cornerRemove).Label(label).Tooltip(label).Disabled(v.pendingTasks[id])
+	b.Opacity(1 - .35*b.AnimateTo("pending", amount(v.pendingTasks[id]), colorFade))
 	if b.Hovered() {
 		b.Background(c.Theme().SurfaceHover)
 	}

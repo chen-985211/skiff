@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"reflect"
 	"skiff/internal/contexts/transfer/domain"
 	"slices"
 	"strings"
@@ -127,6 +128,8 @@ type TaskDTO struct {
 	CanRestart                                    bool
 }
 type Snapshot struct {
+	// Sequence orders snapshots captured by the same service.
+	Sequence        uint64 `json:"-"`
 	SearchHistory   SearchHistory
 	BTSubscriptions []BTSubscription
 	Preferences     Preferences
@@ -134,6 +137,12 @@ type Snapshot struct {
 	Directory       string
 	Speed           int64
 	Active          int
+}
+
+// SameContent compares the state shown to the user, independent of capture order.
+func (s Snapshot) SameContent(other Snapshot) bool {
+	s.Sequence = other.Sequence
+	return reflect.DeepEqual(s, other)
 }
 
 // Service is the single serialized entry point for download intent and progress.
@@ -157,6 +166,7 @@ type Service struct {
 	directory          string
 	nextID             func() string
 	tasks              []domain.Task
+	snapshotSequence   uint64
 	dirty              bool
 	lastSave           time.Time
 }
@@ -337,139 +347,6 @@ func (s *Service) Open(ctx context.Context) error {
 	s.releaseCompletedMedia()
 	return nil
 }
-func (s *Service) Execute(ctx context.Context, id string, command Command) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	index := slices.IndexFunc(s.tasks, func(t domain.Task) bool { return t.Record().ID == id })
-	if index < 0 {
-		return ErrTaskNotFound
-	}
-	return s.execute(ctx, index, command)
-}
-
-// SetPaused applies a queue action to the given task IDs. Refreshes and other
-// commands are serialized with the batch. Tasks that changed state before
-// the action arrived are rechecked against the aggregate's current rules.
-func (s *Service) SetPaused(ctx context.Context, ids []string, paused bool) error {
-	command := Resume
-	if paused {
-		command = Pause
-	}
-	selected := make(map[string]struct{}, len(ids))
-	for _, id := range ids {
-		selected[id] = struct{}{}
-	}
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var failures []error
-	for i := range s.tasks {
-		if err := ctx.Err(); err != nil {
-			return errors.Join(append(failures, err)...)
-		}
-		record := s.tasks[i].Record()
-		if _, ok := selected[record.ID]; !ok || !s.tasks[i].Allows(command) {
-			continue
-		}
-		if err := s.execute(ctx, i, command); err != nil {
-			failures = append(failures, &TaskActionError{TaskName: record.Name, Cause: err})
-		}
-	}
-	return errors.Join(failures...)
-}
-
-// execute requires s.mu and persists each accepted change before returning.
-func (s *Service) execute(ctx context.Context, index int, command Command) error {
-	task := &s.tasks[index]
-	if !task.Allows(command) {
-		return ErrCommandUnavailable
-	}
-	r := task.Record()
-	id := r.ID
-	if r.Status == domain.WaitingNetwork && command == Pause {
-		s.forgetNetworkWait(id)
-		task.PauseDetached()
-		return s.persist(ctx)
-	}
-	if command == Resume && r.DetachedPause {
-		if err := s.enqueue(ctx, transferSpec(r, false)); err != nil {
-			return err
-		}
-		task.Mark(domain.Waiting, "")
-		return s.persist(ctx)
-	}
-	if command == Remove {
-		return s.removeTask(ctx, index)
-	}
-	if command == Prioritize {
-		return s.engine.Execute(ctx, id, Prioritize)
-	}
-	// A paused task already owns an aria2 checkpoint. Resume it in place.
-	// A failed task with no bytes can adopt the source's current version on retry.
-	if command == Retry && r.Media == nil && r.TorrentHash == "" && r.Completed == 0 {
-		partial, err := s.engine.HasPartial(ctx, r)
-		if err != nil {
-			return err
-		}
-		if !partial {
-			info, _ := s.engine.InspectRequest(ctx, transferSpec(r, false), r.RequestedConnections != 1)
-			previous := *task
-			task.SetVersion(info.SourceVersion)
-			task.PlanConnections(r.RequestedConnections, info.RangeBytes)
-			if err := s.persist(ctx); err != nil {
-				*task = previous
-				return err
-			}
-		}
-	}
-	if command == Restart {
-		previous := *task
-		name := filepath.Base(r.Name)
-		ext := filepath.Ext(name)
-		outputName := strings.TrimSuffix(name, ext) + ".restart-" + s.nextID() + ext
-		version, _ := s.engine.InspectRequest(ctx, transferSpec(r, false), false)
-		task.RestartAs(outputName)
-		task.SetVersion(version.SourceVersion)
-		// Commit the new target before any external effect. The previous partial
-		// file and its control file are never removed or overwritten.
-		if err := s.persist(ctx); err != nil {
-			*task = previous
-			return err
-		}
-		if err := s.engine.Execute(ctx, id, Restart); err != nil {
-			task.MarkFailure(CodeOf(err), err.Error())
-			_ = s.persist(ctx)
-			return err
-		}
-		if err := s.enqueue(ctx, transferSpec(task.Record(), false)); err != nil {
-			task.MarkFailure(CodeOf(err), err.Error())
-			_ = s.persist(ctx)
-			return err
-		}
-	} else if command == Retry {
-		if err := s.engine.Execute(ctx, id, Retry); err != nil {
-			return err
-		}
-		if err := s.enqueue(ctx, transferSpec(task.Record(), false)); err != nil {
-			task.MarkFailure(CodeOf(err), err.Error())
-			_ = s.persist(ctx)
-			return err
-		}
-		task.SetBrowserEnqueueFailed(false)
-		task.Mark(domain.Waiting, "")
-	} else {
-		if err := s.engine.Execute(ctx, id, command); err != nil {
-			return err
-		}
-		switch command {
-		case Pause:
-			task.Mark(domain.Paused, "")
-		case Resume:
-			task.Mark(domain.Waiting, "")
-		}
-	}
-	return s.persist(ctx)
-}
 
 // Keep the record addressable until both the private cache and durable queue
 // have been updated. Removing an already-stopped engine entry is idempotent.
@@ -606,6 +483,7 @@ func (s *Service) refresh(ctx context.Context) ([]domain.Record, error) {
 		byID[o.ID] = o
 	}
 	var rejected []domain.Record
+	var completedHTTP []string
 	previousMedia := make(map[int]domain.Task)
 	transition := false
 	for i := range s.tasks {
@@ -628,6 +506,9 @@ func (s *Service) refresh(ctx context.Context) ([]domain.Record, error) {
 			after := s.tasks[i].Record()
 			if after.Status == domain.Complete {
 				delete(s.sourceRetryAt, after.ID)
+				if o.Status == "complete" && !after.PageMedia && !after.HasMediaCache() && after.TorrentHash == "" && IsAttachmentPageURL(after.URL) {
+					completedHTTP = append(completedHTTP, after.ID)
+				}
 			}
 			if after.HasMediaCache() && after.Status == domain.Complete && before.Status != domain.Complete {
 				s.completedMedia[after.ID] = nil
@@ -654,7 +535,25 @@ func (s *Service) refresh(ctx context.Context) ([]domain.Record, error) {
 		}
 	}
 	s.releaseCompletedMedia()
+	if len(completedHTTP) > 0 && !s.dirty {
+		s.releaseCompletedDownloads(ctx, completedHTTP)
+	}
 	return rejected, nil
+}
+
+func (s *Service) releaseCompletedDownloads(ctx context.Context, ids []string) {
+	cleaner, ok := s.engine.(interface {
+		ReleaseDownloadResult(context.Context, string) error
+	})
+	if !ok {
+		return
+	}
+	for _, id := range ids {
+		if err := cleaner.ReleaseDownloadResult(ctx, id); err != nil {
+			// The next observation will include any result that could not be cleared.
+			return
+		}
+	}
 }
 
 // A cleanup failure can be retried without rolling back a successful queue save.
@@ -684,7 +583,8 @@ func (s *Service) Snapshot() Snapshot {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	directory := s.downloadDirectory()
-	snap := Snapshot{SearchHistory: s.searchHistory, BTSubscriptions: s.btSources(), Directory: directory, Preferences: s.preferences}
+	s.snapshotSequence++
+	snap := Snapshot{Sequence: s.snapshotSequence, SearchHistory: s.searchHistory, BTSubscriptions: s.btSources(), Directory: directory, Preferences: s.preferences}
 	for _, task := range s.tasks {
 		r := task.Record()
 		dto := TaskDTO{VideoRecovery: s.videoRecovery(task), Merging: task.Merging(), Seeding: task.Seeding(), PeerLimit: r.PeerLimit, TorrentHash: r.TorrentHash, DownloadLimit: r.DownloadLimit, MirrorSource: r.MirrorSource, NeedsFTPLogin: r.Failure == domain.FTPLoginRequired, CanPrioritize: task.Allows(Prioritize), NextInQueue: task.NextInQueue(), Connections: task.Connections(), ConnectionLimit: r.ConnectionLimit, ID: r.ID, URL: r.URL, Name: r.Name, Directory: r.Directory, Path: r.Path, Status: string(r.Status), Error: r.Error, Failure: r.Failure, Total: r.Total, Completed: r.Completed, Speed: r.Speed, Progress: task.Progress(), CanPause: task.Allows(Pause), CanResume: task.Allows(Resume), CanRetry: task.Allows(Retry), CanRestart: task.Allows(Restart)}
@@ -723,23 +623,4 @@ func (s *Service) Flush(ctx context.Context) error {
 	defer cancel()
 	_, err := s.refresh(poll)
 	return errors.Join(err, s.persist(ctx))
-}
-
-func (s *Service) RetryFTP(ctx context.Context, id, user, password string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	i := slices.IndexFunc(s.tasks, func(t domain.Task) bool { return t.Record().ID == id })
-	if i < 0 || s.tasks[i].Record().Failure != domain.FTPLoginRequired {
-		return ErrFTPLoginUnneeded
-	}
-	if strings.TrimSpace(user) == "" || strings.ContainsAny(user+password, "\r\n\x00") {
-		return ErrInvalidFTPLogin
-	}
-	previous := s.tasks[i]
-	s.tasks[i].SetFTPLogin(user, password)
-	if err := s.persist(ctx); err != nil {
-		s.tasks[i] = previous
-		return err
-	}
-	return s.execute(ctx, i, Retry)
 }

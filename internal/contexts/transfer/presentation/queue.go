@@ -88,9 +88,11 @@ func (v *View) queueHeader(c *ui.Context, p palette, gridWidth float32, items []
 
 func (v *View) batchAction(c *ui.Context, items []application.TaskDTO, cmd application.Command) {
 	var ids []string
+	pending := false
 	for _, t := range items {
 		if cmd == application.Pause && t.CanPause || cmd == application.Resume && t.CanResume {
 			ids = append(ids, t.ID)
+			pending = pending || v.pendingTasks[t.ID]
 		}
 	}
 	if len(ids) < 2 {
@@ -102,7 +104,7 @@ func (v *View) batchAction(c *ui.Context, items []application.TaskDTO, cmd appli
 	}
 	label := trf(c, action, i18n.Args{"count": len(ids)})
 	t := c.Theme()
-	b := ui.ButtonBase(c.Key(cmd)).Label(label).Disabled(v.Busy || !v.Ready).Height(32).PaddingX(12).Radius(cornerAction).Center().Transition(pageFade)
+	b := ui.ButtonBase(c.Key(cmd)).Label(label).Disabled(v.Busy || !v.Ready || pending).Height(32).PaddingX(12).Radius(cornerAction).Center().Transition(pageFade)
 	fill := t.Surface.Alpha(.40)
 	if b.Pressed() {
 		fill = t.SurfacePressed
@@ -116,7 +118,8 @@ func (v *View) batchAction(c *ui.Context, items []application.TaskDTO, cmd appli
 	if b.Clicked() {
 		filter, query := v.Filter, v.Query
 		v.queueError = nil
-		v.run(func(ctx context.Context) error { return v.API.SetPaused(ctx, ids, cmd == application.Pause) }, func(err error) {
+		api := v.API
+		v.runTasks(ids, func(ctx context.Context) error { return api.SetPaused(ctx, ids, cmd == application.Pause) }, func(err error) {
 			if v.Filter == filter && v.Query == query {
 				v.queueError = err
 			}

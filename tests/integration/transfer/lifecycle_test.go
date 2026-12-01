@@ -283,6 +283,39 @@ func TestRealHTTPFailureCanRetrySuccessfully(t *testing.T) {
 	}
 }
 
+func TestCompletedHTTPDownloadLeavesEngineHistoryAfterSaving(t *testing.T) {
+	const content = "completed HTTP download"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, content)
+	}))
+	t.Cleanup(server.Close)
+	svc, client, state := downloadServiceWithClient(t)
+	if _, err := svc.Add(t.Context(), server.URL+"/file.txt", svc.Snapshot().Directory); err != nil {
+		t.Fatal(err)
+	}
+	id := svc.Snapshot().Tasks[0].ID
+	complete := awaitTask(t, svc, id, func(task application.TaskDTO) bool { return task.Status == "complete" })
+	observations, err := client.Observe(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, observation := range observations {
+		if observation.ID == id {
+			t.Errorf("completed task still polled: %+v", observation)
+		}
+	}
+	saved, err := (persistence.Repository{Path: filepath.Join(state, "tasks.json")}).Load(t.Context())
+	if err != nil || len(saved.Tasks) != 1 || saved.Tasks[0].Status != domain.Complete || saved.Tasks[0].Path != complete.Path {
+		t.Fatalf("completion not durable: %+v, %v", saved.Tasks, err)
+	}
+	if err := svc.Execute(t.Context(), id, application.Remove); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(complete.Path); err != nil || string(data) != content {
+		t.Fatalf("file after retiring result and removing task = %q, %v", data, err)
+	}
+}
+
 func TestFailedHistoryWithoutEngineEntryCanRecover(t *testing.T) {
 	binary, err := aria2.FindBinary()
 	if err != nil {

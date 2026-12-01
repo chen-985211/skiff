@@ -13,7 +13,6 @@ import (
 	"github.com/egoist/mygo/ui"
 	"os"
 	"path/filepath"
-	"reflect"
 	"skiff/internal/contexts/transfer/application"
 	"skiff/internal/contexts/transfer/infrastructure/aria2"
 	"skiff/internal/contexts/transfer/infrastructure/browserbridge"
@@ -331,10 +330,10 @@ func Run(logger *diagnostics.Logger) error {
 					continue
 				}
 				current := service.Snapshot()
-				if !reflect.DeepEqual(previous, current) || hadError {
+				if !current.SameContent(previous) || hadError {
 					recovered := hadError
 					win.Update(func() {
-						view.Snapshot = current
+						view.ApplySnapshot(current)
 						if recovered {
 							view.EngineError = nil
 						}

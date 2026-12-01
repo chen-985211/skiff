@@ -20,15 +20,28 @@ import (
 
 func TestProxyAndDNSForMetadataAndDownload(t *testing.T) {
 	var hits atomic.Int32
+	started, finish := make(chan struct{}, 1), make(chan struct{})
 	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Host != "download.invalid" || r.Header.Get("Proxy-Authorization") != "Basic ZGVtbzprZXk=" {
 			http.Error(w, "proxy auth", 407)
 			return
 		}
 		hits.Add(1)
+		if r.Method == http.MethodGet {
+			select {
+			case started <- struct{}{}:
+			default:
+			}
+			select {
+			case <-finish:
+			case <-r.Context().Done():
+				return
+			}
+		}
 		w.Write([]byte("proxied file"))
 	}))
 	defer proxy.Close()
+	defer proxy.CloseClientConnections()
 	cfg := application.NetworkSettings{Mode: "manual", Proxy: proxy.URL, User: "demo", Password: "key", Bypass: "127.0.0.1,.internal", DNS: "system"}
 	s, rpc := configuredService(t, application.Preferences{})
 	if err := s.SetNetwork(t.Context(), cfg); err != nil {
@@ -38,13 +51,19 @@ func TestProxyAndDNSForMetadataAndDownload(t *testing.T) {
 		t.Fatal(err)
 	}
 	task := s.Snapshot().Tasks[0]
+	select {
+	case <-started:
+	case <-time.After(8 * time.Second):
+		t.Fatal("proxy did not receive download request")
+	}
+	if rpc("getOption", task.ID)["async-dns"] != "false" {
+		t.Fatal("system DNS not applied")
+	}
+	close(finish)
 	done := awaitTask(t, s, task.ID, func(v application.TaskDTO) bool { return v.Status == "complete" || v.Status == "error" })
 	data, _ := os.ReadFile(done.Path)
 	if string(data) != "proxied file" || hits.Load() < 2 {
 		t.Fatal("proxy did not cover both requests", done, hits.Load())
-	}
-	if rpc("getOption", task.ID)["async-dns"] != "false" {
-		t.Fatal("system DNS not applied")
 	}
 }
 func TestProxyBypassAndPerTaskOverride(t *testing.T) {

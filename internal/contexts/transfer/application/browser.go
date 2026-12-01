@@ -95,7 +95,7 @@ func (s *Service) browserReplay(ctx context.Context, id, source, directory strin
 		s.dirty = true
 		result.Duplicates = 1
 	case rejected >= 0:
-		if err := s.execute(ctx, rejected, Retry); err != nil {
+		if err := s.retryLocked(ctx, rejected); err != nil {
 			return BatchResult{}, true, err
 		}
 		result.Added = 1

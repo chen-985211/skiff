@@ -128,13 +128,21 @@ func (c *Client) Execute(ctx context.Context, id string, cmd application.Command
 			}
 			c.routes.remove(id)
 		}
-		if err := c.call(ctx, "aria2.removeDownloadResult", []any{id}, nil); err != nil && !missingGID(err, id) {
+		if err := c.ReleaseDownloadResult(ctx, id); err != nil {
 			return err
 		}
 		c.routes.remove(id)
 		return nil
 	}
 	return application.ErrCommandUnavailable
+}
+
+func (c *Client) ReleaseDownloadResult(ctx context.Context, id string) error {
+	err := c.call(ctx, "aria2.removeDownloadResult", []any{id}, nil)
+	if missingGID(err, id) {
+		return nil
+	}
+	return err
 }
 
 type ariaTask struct {

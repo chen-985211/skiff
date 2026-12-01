@@ -99,6 +99,7 @@ type View struct {
 	Filter, Query                                  string
 	EngineError                                    error
 	engineOffered, installingEngine                bool
+	pendingTasks                                   map[string]bool
 	taskErrors                                     map[string]error
 	visibleTransfers                               map[string]visibleTransfer
 	queueError, directoryError, openDirectoryError error
@@ -114,7 +115,7 @@ type View struct {
 func New(api API, actions Actions) *View {
 	return &View{
 		API: api, Actions: actions, Filter: "all", Ready: api != nil,
-		rateSaves:  make(map[string]*preferenceSave[int64]),
+		rateSaves: make(map[string]*preferenceSave[int64]), pendingTasks: make(map[string]bool),
 		taskErrors: make(map[string]error), visibleTransfers: make(map[string]visibleTransfer),
 	}
 }
@@ -128,6 +129,12 @@ func (v *View) FinishEngineStartup(api API, snapshot application.Snapshot, err e
 	v.engineOffered, v.installingEngine = false, false
 	v.API, v.Snapshot, v.EngineError = api, snapshot, err
 	v.Ready = api != nil && err == nil
+}
+
+func (v *View) ApplySnapshot(snapshot application.Snapshot) {
+	if snapshot.Sequence >= v.Snapshot.Sequence {
+		v.Snapshot = snapshot
+	}
 }
 
 func (v *View) OpenNew() {

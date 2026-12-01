@@ -12,7 +12,10 @@ import (
 	"skiff/internal/contexts/transfer/domain"
 )
 
-const MaxConnectionLimit = domain.MaxConnectionLimit
+const (
+	MaxConnectionLimit = domain.MaxConnectionLimit
+	sourceProbeTimeout = 3 * time.Second
+)
 
 func (s *Service) Add(ctx context.Context, text, directory string) (int, error) {
 	result, err := s.AddBatch(ctx, text, directory)
@@ -130,12 +133,44 @@ func (s *Service) queueDownloads(ctx context.Context, inputs []downloadInput, re
 		}
 		requests[i] = TransferSpec{Media: input.plan, Network: network, URL: input.url, Headers: headers, Disk: disk}
 	}
-	sources := s.inspectBatch(ctx, requests, limit != 1)
-	if err := ctx.Err(); err != nil {
-		return BatchResult{}, err
+	probeCtx, cancelProbe := context.WithTimeout(ctx, sourceProbeTimeout)
+	defer cancelProbe()
+	sources := make([]SourceInfo, len(requests))
+	inspected := make([]bool, len(requests))
+	skipQueuedSources := opts.browserID == "" && opts.subtitleTaskID == ""
+	var pending map[string][]domain.Record
+	for {
+		s.mu.Lock()
+		if err := ctx.Err(); err != nil {
+			s.mu.Unlock()
+			return BatchResult{}, err
+		}
+		pending = s.queuedByURL(directory)
+		var batch []TransferSpec
+		var positions []int
+		for i, request := range requests {
+			if inspected[i] || request.Media != nil {
+				continue
+			}
+			if skipQueuedSources && inputs[i].group == "" && len(pending[request.URL]) > 0 && IsAttachmentPageURL(request.URL) {
+				continue
+			}
+			batch = append(batch, request)
+			positions = append(positions, i)
+		}
+		if len(batch) == 0 {
+			break
+		}
+		s.mu.Unlock()
+		// A skipped duplicate can become eligible while another source is inspected.
+		// Recheck under the queue lock and share one deadline across all probes.
+		for i, source := range s.inspectBatch(probeCtx, batch, limit != 1) {
+			position := positions[i]
+			sources[position], inspected[position] = source, true
+		}
 	}
-	s.mu.Lock()
 	defer s.mu.Unlock()
+	cancelProbe()
 	if opts.browserID != "" {
 		if result, found, err := s.browserReplay(ctx, opts.browserID, inputs[0].url, directory); found {
 			return result, err
@@ -146,14 +181,11 @@ func (s *Service) queueDownloads(ctx context.Context, inputs []downloadInput, re
 			return BatchResult{}, err
 		}
 	}
-	pending := make(map[string][]domain.Record)
 	queuedVideoNames := make(map[string]string)
-	for _, task := range s.tasks {
-		r := task.Record()
-		if queuedInDirectory(r.Status, r.Directory, directory) {
-			pending[r.URL] = append(pending[r.URL], r)
+	for source, queued := range pending {
+		for _, r := range queued {
 			if r.PageMedia && r.SubtitleFor == "" && r.OutputName != "" {
-				queuedVideoNames[r.URL] = r.OutputName
+				queuedVideoNames[source] = r.OutputName
 			}
 		}
 	}
@@ -274,10 +306,22 @@ func (s *Service) queueDownloads(ctx context.Context, inputs []downloadInput, re
 	return result, joinOperationFailures(failures)
 }
 
+// Caller holds the queue lock.
+func (s *Service) queuedByURL(directory string) map[string][]domain.Record {
+	pending := make(map[string][]domain.Record)
+	for _, task := range s.tasks {
+		r := task.Record()
+		if queuedInDirectory(r.Status, r.Directory, directory) {
+			pending[r.URL] = append(pending[r.URL], r)
+		}
+	}
+	return pending
+}
+
 // Bound metadata latency for an entire paste. Sources that do not answer HEAD
 // can still download; their partial files require an explicit fresh start.
 func (s *Service) inspectBatch(ctx context.Context, sources []TransferSpec, ranges bool) []SourceInfo {
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, sourceProbeTimeout)
 	defer cancel()
 	versions := make([]SourceInfo, len(sources))
 	jobs := make(chan int, len(sources))

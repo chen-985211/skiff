@@ -95,7 +95,7 @@ func (v *View) submit() {
 		snap := api.Snapshot()
 		v.dispatch(func() {
 			v.Busy = false
-			v.Snapshot = snap
+			v.ApplySnapshot(snap)
 			if result.Invalid > 0 {
 				v.advanced, v.focusLinks = false, true
 			}
@@ -153,7 +153,8 @@ func (v *View) submit() {
 }
 func (v *View) command(id string, cmd application.Command) {
 	v.queueError = nil
-	v.run(func(ctx context.Context) error { return v.API.Execute(ctx, id, cmd) }, func(err error) {
+	api := v.API
+	v.runTasks([]string{id}, func(ctx context.Context) error { return api.Execute(ctx, id, cmd) }, func(err error) {
 		v.setTaskError(id, err)
 	})
 }
@@ -182,16 +183,43 @@ func (v *View) run(action func(context.Context) error, done func(error)) {
 		return
 	}
 	v.Busy = true
+	v.perform(action, func(err error) {
+		v.Busy = false
+		done(err)
+	})
+}
+
+func (v *View) runTasks(ids []string, action func(context.Context) error, done func(error)) {
+	if v.Busy || v.API == nil {
+		return
+	}
+	for _, id := range ids {
+		if v.pendingTasks[id] {
+			return
+		}
+	}
+	for _, id := range ids {
+		v.pendingTasks[id] = true
+	}
+	v.perform(action, func(err error) {
+		for _, id := range ids {
+			delete(v.pendingTasks, id)
+		}
+		done(err)
+	})
+}
+
+func (v *View) perform(action func(context.Context) error, done func(error)) {
+	api := v.API
 	parent := v.Actions.Context
 	if parent == nil {
 		parent = context.Background()
 	}
 	go func() {
 		err := action(parent)
-		snap := v.API.Snapshot()
+		snap := api.Snapshot()
 		v.dispatch(func() {
-			v.Busy = false
-			v.Snapshot = snap
+			v.ApplySnapshot(snap)
 			done(err)
 		})
 	}()
