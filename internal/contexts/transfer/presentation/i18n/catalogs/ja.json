@@ -152,6 +152,8 @@
   "disk.reset": "既定値に戻す",
   "disk.title": "パフォーマンスとディスク",
   "download.advanced": "詳細オプション",
+  "download.recentLinks": "最近のリンク",
+  "download.noRecentLinks": "最近のリンクはありません",
   "download.advancedShort": "詳細",
   "download.advancedTitle": "ダウンロードの詳細オプション",
   "download.autoOrConnectionLimit": "空欄で自動、または 1～16",

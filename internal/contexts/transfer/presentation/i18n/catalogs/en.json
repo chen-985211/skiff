@@ -152,6 +152,8 @@
   "disk.reset": "Reset Defaults",
   "disk.title": "Performance and Disk",
   "download.advanced": "Advanced options",
+  "download.recentLinks": "Recent links",
+  "download.noRecentLinks": "No recent links",
   "download.advancedShort": "Advanced",
   "download.advancedTitle": "Advanced download options",
   "download.autoOrConnectionLimit": "Leave blank for automatic, or enter 1–16",

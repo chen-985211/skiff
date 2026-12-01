@@ -152,6 +152,8 @@
   "disk.reset": "恢复默认",
   "disk.title": "性能与磁盘",
   "download.advanced": "高级选项",
+  "download.recentLinks": "最近链接",
+  "download.noRecentLinks": "暂无最近链接",
   "download.advancedShort": "高级",
   "download.advancedTitle": "高级下载选项",
   "download.autoOrConnectionLimit": "留空自动，也可输入 1 到 16",

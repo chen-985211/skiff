@@ -23,6 +23,7 @@ const (
 	textFieldMenu
 	groupedSelect
 	composerSelect
+	toolbarMenu
 )
 
 func groupedDropdownWidth(c *ui.Context, text string, withIcon bool) float32 {
@@ -70,6 +71,9 @@ func dropdownControl(c *ui.Context, p palette, label, value string, disabled boo
 			if value == "" {
 				trigger.Width(formLeadingWidth).PaddingX(0).Justify(ui.Center)
 			}
+		case toolbarMenu:
+			at, self = ui.AnchorBottomEnd, ui.AnchorTopEnd
+			trigger.PaddingX(4).Gap(6).Radius(cornerSmall).Justify(ui.Center)
 		case groupedSelect:
 			trigger.Gap(groupedDropdownGap).Value(value).Tooltip(value)
 		case textFieldMenu:
@@ -124,11 +128,16 @@ func dropdownControl(c *ui.Context, p palette, label, value string, disabled boo
 			}
 			if value != "" {
 				caption := ui.Text(c, value).Transition(pageFade).SingleLine().FontSize(dropdownFontSize).FontWeight(dropdownFontWeight).ContentTransition(textChange)
-				if fieldAction {
+				if style == toolbarMenu {
+					caption.Shrink(0).TextColor(p.muted).FontSize(12).FontWeight(550)
+				} else if fieldAction {
 					caption.Shrink(0).TextColor(p.muted).FontSize(12)
 				} else {
 					caption.Grow(1).MinWidth(0).TruncateMiddle().TextColor(menu.Text)
 				}
+			}
+			if style == toolbarMenu {
+				return
 			}
 			disclosure := ui.Icon(c, icons["chevron"]).Size(dropdownChevronSize, dropdownChevronSize).Shrink(0).Rotate(angle).TextColor(p.muted).AccessHidden(true)
 			if style == composerSelect && value == "" {

@@ -188,6 +188,7 @@ func TestRenderLocalizedFormLabels(t *testing.T) {
 				tabFont := ui.Font{Size: 12, Weight: 600}
 				chooseSource(t, scene, tr("download.new"))
 				check(ui.RoleRadio, "download.linkTab", "download.linkTab", labelFont, 4)
+				check(ui.RoleMenuButton, "download.recentLinks", "download.recentLinks", ui.Font{Size: 12, Weight: 550}, 15+6+8)
 				check(ui.RoleButton, "download.advanced", "download.advancedShort", ui.Font{Size: 12, Weight: 550}, 15+6+4)
 				chooseSource(t, scene, tr("download.advanced"))
 				for _, item := range [][2]string{{"download.fileAndConnections", "common.file"}, {"headers.title", "headers.title"}, {"network.proxy", "network.proxy"}} {

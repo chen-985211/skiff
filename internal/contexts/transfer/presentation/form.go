@@ -149,7 +149,10 @@ func (v *View) newDialog(c *ui.Context, p palette, anchor ui.Rect, reveal, railW
 
 func (v *View) composeTools(c *ui.Context, p palette, width, ink, btInk float32, disabled bool) ui.Element {
 	actionWidth := max(64, widestCaption(c, 12, 550, tr(c, "download.advancedShort"), tr(c, "common.back"))+15+6+8)
-	toolWidth := max(composeToolWidth, actionWidth)
+	recentWidth := widestCaption(c, 12, 550, tr(c, "download.recentLinks")) + 15 + 6 + 10
+	baseWidth := max(composeToolWidth, actionWidth)
+	linkWidth := max(baseWidth, recentWidth+6+actionWidth)
+	toolWidth := baseWidth + (linkWidth-baseWidth)*(1-ink)*(1-btInk)
 	const gap = 12
 	header := ui.Row(c.Key("compose-tools")).FillWidth().Height(formHeaderHeight).AlignItems(ui.Center).Gap(gap)
 	var toggle ui.Element
@@ -160,7 +163,7 @@ func (v *View) composeTools(c *ui.Context, p palette, width, ink, btInk float32,
 				v.sourceTabs(c, p, ink)
 			}
 			if v.advanced || ink > 0 {
-				v.optionToolbar(c, p, width-toolWidth-gap, ink)
+				v.optionToolbar(c, p, width-baseWidth-gap, ink)
 			}
 			count := 0
 			for line := range strings.Lines(v.URLs) {
@@ -175,9 +178,15 @@ func (v *View) composeTools(c *ui.Context, p palette, width, ink, btInk float32,
 		})
 		tools := ui.Box(c.Key("source-tools")).Width(toolWidth).FillHeight()
 		tools.Children(func() {
-			link := ui.Box(c.Key("link-tools")).Absolute().Right(0).Top(0).Bottom(0).
+			link := ui.Row(c.Key("link-tools")).Gap(6).AlignItems(ui.Center).Absolute().Right(0).Top(0).Bottom(0).
 				Opacity(editorOpacity(1 - btInk)).IgnoreInput(v.bt.tab == 1).AccessHidden(v.bt.tab == 1)
 			link.Children(func() {
+				if !v.advanced || ink < 1 {
+					ui.Box(c.Key("recent-links")).Width(recentWidth).Transition(pageFade).Opacity(editorOpacity(1 - ink)).
+						AccessHidden(v.advanced).IgnoreInput(v.advanced).Children(func() {
+						v.recentLinksMenu(c, p, disabled || v.advanced)
+					})
+				}
 				toggle = v.advancedToggle(c, p, actionWidth, ink, disabled || !v.advanced && (v.attachments.open || v.attachments.cancel != nil))
 			})
 			if v.bt.tab == 1 || btInk > 0 {
@@ -328,12 +337,7 @@ func (v *View) linkText(c *ui.Context, p palette, toolbar float32) {
 	}
 	styleSourceField(c, links, p)
 	if links.Changed() {
-		v.attachments.cancelLookup()
-		v.FormError = nil
-		if v.importedURL != "" && v.URLs != v.importedURL {
-			v.fields = nil
-			v.importedURL = ""
-		}
+		v.linksEdited()
 		if request, ok, err := application.ImportCurl(v.URLs); ok && err == nil {
 			v.URLs = request.URL
 			v.importedURL = request.URL

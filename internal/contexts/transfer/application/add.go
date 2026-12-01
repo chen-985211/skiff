@@ -232,10 +232,14 @@ func (s *Service) queueDownloads(ctx context.Context, inputs []downloadInput, re
 		s.tasks = oldTasks
 		return BatchResult{}, err
 	}
+	previousLinks := s.recentLinks
 	for i := len(oldTasks); i < len(s.tasks); i++ {
+		filename := candidates[i-len(oldTasks)].Name
 		if name, ok := protected[s.tasks[i].Record().ID]; ok {
 			s.tasks[i].SetOutputName(name)
+			filename = name
 		}
+		s.recentLinks.remember(s.tasks[i].Record(), filename)
 	}
 	recent := s.preferences.RecentDirectories
 	s.preferences.RecentDirectories = [5]string{directory}
@@ -250,6 +254,7 @@ func (s *Service) queueDownloads(ctx context.Context, inputs []downloadInput, re
 	// The persistent intent precedes the external effect, so a crash can be reconciled.
 	if err := s.persist(ctx); err != nil {
 		s.preferences.RecentDirectories = recent
+		s.recentLinks = previousLinks
 		s.tasks, s.directory = oldTasks, oldDir
 		return BatchResult{}, err
 	}
